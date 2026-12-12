@@ -57,5 +57,25 @@ entre sí con `pm install -r`.
 
 ## Estado
 
-v0.1.0 — primera versión funcional: UI de mapeo, motor de acciones, servicio de
-accesibilidad y puente Shizuku.
+**v0.1.3** — UI de mapeo, motor de acciones (33 acciones), servicio de accesibilidad
+con filtrado de teclas (`flagRequestFilterKeyEvents` + `canRequestFilterKeyEvents`)
+y puente Shizuku por reflexión.
+
+### Verificado en el Note 9 (Android 10)
+
+- ✅ Compila y se instala sin root (APK firmado en GitHub Actions).
+- ✅ La app arranca sin errores.
+- ✅ El servicio de accesibilidad se registra y queda activo con
+  `requestFilterKeyEvents=true` y `capabilities=9` (filtrado de teclas negociado).
+- ⏳ Pendiente de probar con una pulsación **física** real: los eventos inyectados
+  por `input keyevent` no pasan por la accesibilidad, así que la recepción de
+  teclas solo se puede confirmar pulsando un botón de verdad (tag de log `NHB-KEY`).
+
+### Límite conocido: botón Bixby
+
+El remapeo del botón Bixby en este equipo ya se investigó a fondo anteriormente:
+system_server **no clasifica** la pulsación (`startBixbyService` con
+`keyPressType=-1`, `longPress=false`, `doubleTap=false`) ni con las claves
+`function_key_*` en `global`/`secure`. Con los paquetes Bixby deshabilitados y sin
+root, el sistema nunca entrega la tecla, así que **no es remapeable** en este
+Note 9. NHB mantiene el botón en su lista por si el equipo cambia de estado.
