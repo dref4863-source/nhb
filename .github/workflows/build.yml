@@ -1,0 +1,76 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # NOTA: los secrets NO se pueden usar dentro de un "if:" de un step.
+    # Hacerlo rompe la validacion del workflow y el run falla al arrancar
+    # con 0 jobs. Por eso el valor se pasa como variable de entorno.
+    env:
+      KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      # Los runners ubuntu-latest ya traen el Android SDK preinstalado.
+      # NO usar android-actions/setup-android (pide el paquete 'tools',
+      # que ya no existe y rompe el job).
+      - name: Install required SDK components
+        run: |
+          SDKMANAGER="$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "platform-tools" || true
+      # Decodifica el keystore desde el Secret para que TODOS los builds
+      # queden firmados con LA MISMA clave y se puedan actualizar con
+      # "pm install -r" sin desinstalar ni perder datos.
+      - name: Restore signing keystore
+        if: env.KS_B64 != ''
+        run: |
+          printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/nhb.jks"
+          echo "Keystore restaurado: $(stat -c %s "$RUNNER_TEMP/nhb.jks") bytes"
+          keytool -list -keystore "$RUNNER_TEMP/nhb.jks" -storepass "$KS_PASS" | grep -E 'Alias|SHA1' || true
+        env:
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+      # La contrasena se pasa por PROPIEDAD DE GRADLE, nunca por variable de
+      # entorno: asi no queda expuesta en los logs del runner.
+      - name: Build release APK
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "== Firmando con keystore propio =="
+            ./gradlew assembleRelease --no-daemon --stacktrace \
+              -PKEYSTORE_PATH="$RUNNER_TEMP/nhb.jks" \
+              -PKEYSTORE_PASSWORD="${{ secrets.KEYSTORE_PASSWORD }}" \
+              -PKEY_ALIAS="${{ secrets.KEY_ALIAS }}" \
+              -PKEY_PASSWORD="${{ secrets.KEY_PASSWORD }}"
+          else
+            echo "== Sin secrets: se compila con la clave de debug =="
+            ./gradlew assembleRelease --no-daemon --stacktrace
+          fi
+      - name: Verify APK signature
+        run: |
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          echo "APK: $APK"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$APK" | head -6
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NHB-APK
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error

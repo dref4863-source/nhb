@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NHB</string>
+    <string name="service_label">NHB (remapeo de botones)</string>
+    <string name="service_description">Permite a NHB interceptar los botones de hardware y ejecutar acciones.</string>
+</resources>
