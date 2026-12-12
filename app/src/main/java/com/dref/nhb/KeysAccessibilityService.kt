@@ -1,6 +1,7 @@
 package com.dref.nhb
 
 import android.accessibilityservice.AccessibilityService
+import android.util.Log
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 
@@ -30,6 +31,7 @@ class KeysAccessibilityService : AccessibilityService() {
     /** Aqui llegan las pulsaciones de teclas fisicas. */
     override fun onKeyEvent(event: KeyEvent?): Boolean {
         val e = event ?: return false
+        Log.d("NHB-KEY", "recibida code=${e.keyCode} action=${e.action}")
         val h = KeyRouter.handler ?: return false
         return try {
             h.onKeyEvent(e)

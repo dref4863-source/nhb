@@ -54,6 +54,7 @@ object KeyGestureHandler : KeyRouter.Handler {
         val accion = Prefs.getAction(btn.id, gesto)
         if (accion == Action.NONE) return false
 
+        android.util.Log.d("NHB-KEY", "gesto=${gesto.name} boton=${btn.id} accion=${accion.name}")
         ActionExecutor.perform(ctx, accion, Prefs.getPayload(btn.id, gesto))
         return true
     }
