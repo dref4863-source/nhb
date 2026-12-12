@@ -17,6 +17,11 @@ class KeysAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
+        // El servicio puede estar activo sin que la Activity se haya abierto:
+        // aqui se deja todo listo para que las teclas se enruten igualmente.
+        Prefs.init(applicationContext)
+        AppCtx.ctx = applicationContext
+        KeyRouter.handler = KeyGestureHandler
     }
 
     override fun onDestroy() {
