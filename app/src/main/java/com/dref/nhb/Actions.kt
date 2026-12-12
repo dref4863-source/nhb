@@ -16,9 +16,7 @@ enum class Gesture(val label: String) {
 }
 
 /** Grupo de acciones, solo para ordenar el menu. */
-enum class ActionGroup(val label: String) {
-    NAV, MEDIA, SYSTEM, APPS, SHIZUKU, ADVANCED
-}
+enum class ActionGroup { NAV, MEDIA, SYSTEM, APPS, SHIZUKU, ADVANCED }
 
 /**
  * Todas las acciones que NHB puede ejecutar.
