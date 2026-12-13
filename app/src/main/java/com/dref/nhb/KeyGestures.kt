@@ -42,7 +42,6 @@ object KeyGestures {
     private val ultimoAcc = HashMap<Key, Long>()
     private val ultimoLog = HashMap<Key, Long>()
     private val ultimoHw = HashMap<Key, Long>()
-    private val abajoHw = HashMap<Key, Long>()
 
     /** Atajos: llama a la accion del GESTO 1 TOQUE (para pruebas). */
     fun directo(ctx: Context, key: Key) {
@@ -78,7 +77,6 @@ object KeyGestures {
         val ahora = SystemClock.elapsedRealtime()
         if (ahora - (ultimoAcc[key] ?: 0L) < DEDUP_MS) return
         ultimoHw[key] = ahora
-        abajoHw[key] = if (pulsado) ahora else abajoHw[key]
         registrarTecla("${key.label} (HARDWARE/${key.name}) — ${if (pulsado) "DOWN" else "UP"}")
         if (pulsado) {
             abajoEn[key] = ahora
