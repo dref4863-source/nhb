@@ -4,6 +4,9 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
 /**
  * Convierte las pulsaciones en gestos (1 toque / 2 toques / pulsacion larga)
@@ -24,6 +27,16 @@ object KeyGestures {
     /** Se alimenta desde que la pantalla esta bloqueada, si la accion existe. */
     @Volatile var soloDesbloqueado = false
 
+    /** ULTIMA tecla detectada, para verla en pantalla al momento (diagnostico). */
+    var ultimaTecla by mutableStateOf("(ninguna todavia)")
+
+    @Volatile var ultimaTeclaMs: Long = 0L
+
+    private fun registrarTecla(texto: String) {
+        ultimaTecla = texto
+        ultimaTeclaMs = SystemClock.elapsedRealtime()
+    }
+
     private val abajoEn = HashMap<Key, Long>()
     private val ultimoTap = HashMap<Key, Long>()
     private val ultimoAcc = HashMap<Key, Long>()
@@ -43,6 +56,7 @@ object KeyGestures {
         if (ahora - (ultimoLog[key] ?: 0L) < DEDUP_MS) return false
         ultimoAcc[key] = ahora
         Log.d("NHB-RAW", "tecla code=${e.keyCode} boton=${key.name} action=${e.action}")
+        registrarTecla("${key.label} (${key.name}) — codigo ${e.keyCode}, accion ${e.action}")
         if (e.action == KeyEvent.ACTION_DOWN) {
             if (e.repeatCount == 0) abajoEn[key] = ahora
             return false
@@ -58,6 +72,7 @@ object KeyGestures {
         if (ahora - (ultimoAcc[key] ?: 0L) < DEDUP_MS) return
         ultimoLog[key] = ahora
         Log.d("NHB-RAW", "logcat boton=${key.name} pulsado=$pulsado")
+        registrarTecla("${key.label} (logcat) — pulsado=$pulsado")
         if (pulsado) {
             abajoEn[key] = ahora
             return

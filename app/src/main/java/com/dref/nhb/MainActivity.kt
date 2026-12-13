@@ -169,6 +169,42 @@ fun Pantalla(
         Column(Modifier.fillMaxSize().padding(12.dp)) {
             LazyColumn(Modifier.fillMaxSize()) {
 
+                // ---- 0) ULTIMA TECLA DETECTADA (verificacion inmediata) ----
+                item {
+                    var tick by remember { mutableStateOf(0) }
+                    LaunchedEffect(Unit) {
+                        while (true) {
+                            kotlinx.coroutines.delay(1000)
+                            tick++
+                        }
+                    }
+                    Card(
+                        Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF17242E))
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(
+                                "ÚLTIMA TECLA DETECTADA",
+                                color = Color(0xFFFFC107), fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                KeyGestures.ultimaTecla,
+                                color = Color(0xFF64B5F6), fontSize = 16.sp,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                            val ms = KeyGestures.ultimaTeclaMs
+                            if (ms > 0 && tick >= 0) {
+                                val seg = (android.os.SystemClock.elapsedRealtime() - ms) / 1000
+                                Text(
+                                    "hace ${seg} s",
+                                    color = Color(0xFF9FB3C8), fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // ---- 1) LINTERNA: lo primero de todo, siempre visible ----
                 item { Titulo("LINTERNA") }
                 item {

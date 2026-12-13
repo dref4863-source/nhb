@@ -25,8 +25,8 @@ android {
         applicationId = "com.dref.nhb"
         minSdk = 24
         targetSdk = 34
-        versionCode = 40
-        versionName = "0.5.0"
+        versionCode = 41
+        versionName = "0.5.1"
     }
 
     if (hasKeystore) {
