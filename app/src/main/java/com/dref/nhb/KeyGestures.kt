@@ -93,7 +93,6 @@ object KeyGestures {
         if (abajo) {
             if (repeticiones == 0) {
                 abajoEn[key] = ahora
-                largoDisparado[key] = false
             }
             return
         }
