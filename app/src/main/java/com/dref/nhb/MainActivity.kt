@@ -132,7 +132,7 @@ object PanelDebug {
             p.waitFor()
             val limpio = out.lineSequence()
                 .filter { it.contains("NHB") && !it.contains("beginning") }
-                .takeLast(14).joinToString("\n")
+                .toList().takeLast(14).joinToString("\n")
             texto = limpio.ifBlank { "(sin eventos todavia)" }
         } catch (t: Throwable) {
             texto = "error: ${t.message}"

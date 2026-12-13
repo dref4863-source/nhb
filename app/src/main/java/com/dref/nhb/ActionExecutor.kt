@@ -9,7 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.view.KeyEvent
-import android.view.accessibility.AccessibilityService
+import android.accessibilityservice.AccessibilityService
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
