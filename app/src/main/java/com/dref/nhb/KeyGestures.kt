@@ -39,12 +39,8 @@ object KeyGestures {
     /** A partir de aqui se considera pulsacion larga. */
     private const val LARGO_MS = 500L
 
-    /** Para no contar dos veces la misma pulsacion que llega por dos vias. */
-    private const val DEDUP_MS = 120L
-
     // --- estado por boton ---
     private val abajoEn = HashMap<Key, Long>()
-    private val ultimaActividad = HashMap<Key, Long>()
     private val ultimaCancelada = HashMap<Key, Long>()
     private val primerToquePendiente = HashMap<Key, Long>()
 
@@ -54,7 +50,6 @@ object KeyGestures {
 
     fun reset() {
         abajoEn.clear()
-        ultimaActividad.clear()
         ultimaCancelada.clear()
         primerToquePendiente.clear()
     }
@@ -85,11 +80,10 @@ object KeyGestures {
     private fun procesarFuente(ctx: Context, key: Key, abajo: Boolean, repeticiones: Int) {
         val ahora = SystemClock.elapsedRealtime()
 
-        // Deduplicacion: si la misma pulsacion ya se proceso por la otra via
-        // hace un instante, se ignora por completo.
-        if (ahora - (ultimaActividad[key] ?: 0L) < DEDUP_MS) return
-        ultimaActividad[key] = ahora
-
+        // NO hay deduplicacion: cada boton tiene UNA sola fuente (Bixby por
+        // hardware, volumen por accesibilidad), asi que no puede llegar dos
+        // veces. Ademas una deduplicacion por tiempo romperia el "2 toques"
+        // rapido, porque el segundo toque llega pocos milisegundos despues.
         if (abajo) {
             if (repeticiones == 0) {
                 abajoEn[key] = ahora
