@@ -7,24 +7,22 @@ import java.io.InputStreamReader
 import java.util.regex.Pattern
 
 /**
- * DETECCION PRINCIPAL (sin Shizuku ni root).
+ * FUENTE SECUNDARIA de deteccion (sin Shizuku): lee los logs del sistema.
  *
- * Lanza el propio proceso `logcat -s InputReader:D WindowManager:D` con la app
- * misma: funciona en cuanto la app tiene el permiso READ_LOGS concedido UNA vez
- * (`pm grant com.dref.nhb android.permission.READ_LOGS`), exactamente igual que
- * hace Button Mapper. No hace falta Shizuku para esto.
+ * En este Note 9 la deteccion real la hace el servicio de accesibilidad (con
+ * filtrado de teclas), y NO se ha observado ninguna linea "Btn_vol_up" ni
+ * "keycode=" en los logs. Aun asi, se mantiene este lector porque:
+ *   - registra TODO en el log "NHB-RAW" (diagnostico),
+ *   - en otros equipos/versiones si aparecen las lineas Btn_xxx,
+ *   - y aporta un respaldo cuando el usuario no quiere activar accesibilidad.
  *
- * Formatos que maneja:
- *   InputReader: Btn_bixby(0): value=1 when=...
- *   InputReader: Btn_touch(5): value=1 when=...
- *   WindowManager: interceptKeyTq keycode=3
+ * Se lanza `logcat -s InputReader:D WindowManager:D` (necesita READ_LOGS).
  */
 object KeyLogReader {
 
     private const val TAG = "NHB"
     private val RE_BTN = Pattern.compile("Btn_([a-z_0-9]+)")
     private val RE_VALUE = Pattern.compile("value=(\\d)")
-    private val RE_KEYCODE = Pattern.compile("interceptKeyTq keycode=(\\d+)")
 
     @Volatile private var proceso: Process? = null
 
@@ -40,7 +38,7 @@ object KeyLogReader {
         }
         proceso = p
         Log.i(TAG, "logcat iniciado (pid=${pidDe(p)})")
-        val t = Thread {
+        val hilo = Thread {
             try {
                 BufferedReader(InputStreamReader(p.inputStream)).use { r ->
                     while (true) {
@@ -54,8 +52,8 @@ object KeyLogReader {
                 proceso = null
             }
         }
-        t.isDaemon = true
-        t.start()
+        hilo.isDaemon = true
+        hilo.start()
     }
 
     fun detener() {
@@ -78,19 +76,11 @@ object KeyLogReader {
 
     private fun procesar(ctx: Context, linea: String) {
         val m = RE_BTN.matcher(linea)
-        if (m.find()) {
-            val nombre = m.group(1) ?: return
-            val key = Key.byName("Btn_$nombre") ?: return
-            val vm = RE_VALUE.matcher(linea)
-            val presionado = !vm.find() || vm.group(1) == "1"
-            Log.d("NHB-RAW", "$nombre pulsado=$presionado | $linea")
-            KeyGestures.onEvent(ctx, key, presionado)
-            return
-        }
-        val k = RE_KEYCODE.matcher(linea)
-        if (k.find()) {
-            val code = k.group(1)?.toIntOrNull() ?: return
-            Key.byKeyCode(code)?.let { KeyGestures.onEvent(ctx, it, true) }
-        }
+        if (!m.find()) return
+        val raw = m.group(1) ?: return
+        val key = Key.byLogName("Btn_$raw") ?: return
+        val vm = RE_VALUE.matcher(linea)
+        val presionado = !vm.find() || vm.group(1) == "1"
+        KeyGestures.onEvent(ctx, key, presionado)
     }
 }

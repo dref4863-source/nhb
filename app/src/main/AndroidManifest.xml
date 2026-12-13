@@ -3,26 +3,28 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- =====================================================================
-         Permiso para leer los logs del sistema (InputReader/WindowManager),
-         que es donde aparecen las pulsaciones de los botones de hardware
-         (incluido Bixby). Es el MISMO permiso que usa Button Mapper.
-         Se concede UNA sola vez (no requiere Shizuku ni root):
-             adb shell pm grant com.dref.nhb android.permission.READ_LOGS
-         y queda concedido permanentemente hasta que se revoque.
+         Permiso para leer los logs del sistema (InputReader/WindowManager).
+         Es el MISMO permiso que usa Button Mapper. En este Note 9 la deteccion
+         real la hace el servicio de ACCESIBILIDAD, pero se declara igualmente
+         porque el lector de logcat es la fuente secundaria y aporta
+         informacion de diagnostico.
          ===================================================================== -->
     <uses-permission android:name="android.permission.READ_LOGS"
         tools:ignore="ProtectedPermissions" />
 
-    <!-- Shizuku es OPCIONAL: solo para acciones concretas (captura, shell...). -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.FLASHLIGHT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
     <application
+        android:name=".NhbApp"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -40,15 +42,8 @@
             </intent-filter>
         </activity>
 
-        <!-- 1) DETECCION PRINCIPAL (sin Shizuku): escucha de los logs del sistema.
-             Sale gratis del permiso READ_LOGS concedido una vez. -->
-        <service
-            android:name=".LogcatService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-
-        <!-- 2) RESPALDO (sin Shizuku): servicio de accesibilidad. Segun el
-             equipo, recibe tambien las teclas de hardware; refuerza la deteccion.
+        <!-- DETECCION PRINCIPAL: servicio de accesibilidad con filtrado de teclas.
+             Es exactamente lo que usa Button Mapper y NO necesita Shizuku.
              Se activa en Ajustes > Accesibilidad > NHB. -->
         <service
             android:name=".KeysAccessibilityService"
@@ -63,8 +58,14 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <!-- 3) Acciones que si necesitan shell (captura, fuerza parada...):
-             el proveedor de Shizuku. Es opcional. -->
+        <!-- FUENTE SECUNDARIA (diagnostico): escucha de los logs del sistema. -->
+        <service
+            android:name=".LogcatService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Acciones que si necesitan shell (force-stop, comando libre...):
+             el proveedor de Shizuku. Es OPCIONAL. -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"

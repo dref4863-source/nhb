@@ -8,10 +8,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 
-/**
- * Mantiene vivo el lector de logcat (mecanismo tipo Button Mapper).
- * Es un servicio en primer plano para que el sistema no lo mate.
- */
+/** Mantiene vivo el lector de logcat (mecanismo tipo Button Mapper). */
 class LogcatService : Service() {
 
     override fun onCreate() {
@@ -20,15 +17,12 @@ class LogcatService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val ch = NotificationChannel(chId, "NHB", NotificationManager.IMPORTANCE_MIN)
             ch.description = "Escucha de botones"
-            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
-                .createNotificationChannel(ch)
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
         }
-        val notif: Notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, chId)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
+        @Suppress("DEPRECATION")
+        val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            Notification.Builder(this, chId) else Notification.Builder(this)
+        val notif: Notification = b
             .setContentTitle("NHB activo")
             .setContentText("Escuchando los botones")
             .setSmallIcon(android.R.drawable.ic_lock_idle_lock)

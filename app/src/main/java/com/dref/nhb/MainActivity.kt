@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,25 +24,41 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 
+/**
+ * Interfaz de NHB.
+ *
+ * Cambios de la v0.4.0 (para que se entienda de un vistazo):
+ *  - La ACCESIBILIDAD es la via principal (es la unica que captura el volumen
+ *    y Bixby en este equipo). Se avisa bien claro si esta apagada.
+ *  - El menu de acciones es a PANTALLA COMPLETA y desplazable, con la LINTERNA
+ *    ARRIBA del todo, para que nunca vuelva a "faltar" esa opcion.
+ *  - Hay un boton de "Probar" por accion para comprobarla sin tocar botones.
+ */
 class MainActivity : ComponentActivity() {
 
-    private val permCode = 77
+    private var tieneLogs by mutableStateOf(false)
+    private var escuchando by mutableStateOf(false)
+    private var accesibilidad by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Prefs.init(this)
         AppCtx.ctx = applicationContext
+        Prefs.init(this)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 Surface(Modifier.fillMaxSize(), color = Color(0xFF101418)) {
-                    PantallaPrincipal(
-                        onIniciar = { iniciar() },
-                        onParar = { parar() },
-                        onPedirLogs = { pedirLogsConShizuku() },
+                    Pantalla(
+                        tieneLogs = tieneLogs,
+                        escuchando = escuchando,
+                        accesibilidad = accesibilidad,
                         onAccesibilidad = { abrirAccesibilidad() },
-                        onTorchOn = { TorchController.encender(applicationContext) },
-                        onTorchOff = { TorchController.apagar(applicationContext) }
+                        onLogcat = { if (!tieneLogs) pedirLogs() else alternarLogcat() },
+                        onTorch = { on -> if (on) TorchController.encender(applicationContext) else TorchController.apagar(applicationContext) },
+                        onProbar = { k -> KeyGestures.directo(applicationContext, k) },
+                        onRefrescar = { refrescar() }
                     )
                 }
             }
@@ -50,251 +67,389 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        tieneLogs = checkSelfPermission(Manifest.permission.READ_LOGS) == PackageManager.PERMISSION_GRANTED
+        refrescar()
+    }
+
+    private fun refrescar() {
+        tieneLogs = checkSelfPermission(Manifest.permission.READ_LOGS) ==
+                PackageManager.PERMISSION_GRANTED
         escuchando = KeyLogReader.activo()
-        accesibilidad = estaAccesibilidadActiva()
+        accesibilidad = accesibilidadActiva()
+        PanelDebug.actualizar()
     }
 
-    private fun iniciar() {
-        if (!tieneLogs) {
-            pedirLogsConShizuku()
-            return
-        }
-        val i = Intent(this, LogcatService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
-        escuchando = true
-    }
-
-    private fun parar() {
-        stopService(Intent(this, LogcatService::class.java))
-        KeyLogReader.detener()
-        escuchando = false
-    }
-
-    /** Intenta concederse READ_LOGS por Shizuku (comodidad). Si no, el usuario
-     *  puede hacerlo desde el PC con: adb shell pm grant com.dref.nhb
-     *  android.permission.READ_LOGS */
-    private fun pedirLogsConShizuku() {
-        try {
-            val sh = Class.forName("rikka.shizuku.Shizuku")
-            val ping = sh.getMethod("pingBinder").invoke(null) as Boolean
-            if (!ping) return
-            val granted = sh.getMethod("checkSelfPermission").invoke(null) as Int
-            if (granted != PackageManager.PERMISSION_GRANTED) {
-                sh.getMethod("requestPermission", Int::class.javaPrimitiveType).invoke(null, permCode)
-                return
-            }
+    private fun accesibilidadActiva(): Boolean {
+        val esperado = "$packageName/${KeysAccessibilityService::class.java.name}"
+        val activos = try {
+            Settings.Secure.getString(
+                contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            )
         } catch (t: Throwable) {
-            return
-        }
-        Shell.runViaShizuku("pm grant com.dref.nhb android.permission.READ_LOGS")
-        tieneLogs = checkSelfPermission(Manifest.permission.READ_LOGS) == PackageManager.PERMISSION_GRANTED
+            null
+        } ?: return false
+        return activos.split(':').any { it.equals(esperado, true) }
     }
 
     private fun abrirAccesibilidad() {
-        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        try {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } catch (t: Throwable) {
+        }
     }
 
-    private fun estaAccesibilidadActiva(): Boolean {
-        val esperado = "$packageName/${KeysAccessibilityService::class.java.name}"
-        val activos = Settings.Secure.getString(
-            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        return activos.split(':').any { it.equals(esperado, true) }
+    private fun pedirLogs() {
+        try {
+            Shell.runViaShizuku("pm grant com.dref.nhb android.permission.READ_LOGS")
+        } catch (t: Throwable) {
+        }
+        refrescar()
+    }
+
+    private fun alternarLogcat() {
+        if (escuchando) {
+            stopService(Intent(this, LogcatService::class.java))
+            KeyLogReader.detener()
+        } else {
+            val i = Intent(this, LogcatService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i)
+            else startService(i)
+        }
+        escuchando = !escuchando
     }
 }
 
-// ---- estado compartido ----
-private var tieneLogs by mutableStateOf(false)
-private var escuchando by mutableStateOf(false)
-private var accesibilidad by mutableStateOf(false)
+/** Registro visible para diagnosticar sin cables. */
+object PanelDebug {
+    var texto by mutableStateOf("(sin eventos todavia)")
+    var mostrar by mutableStateOf(false)
 
-@OptIn(ExperimentalMaterial3Api::class)
+    fun actualizar() {
+        try {
+            val p = Runtime.getRuntime().exec(
+                arrayOf("logcat", "-d", "-t", "60", "-s", "NHB-RAW:V", "NHB:V", "NHB-KEY:V")
+            )
+            val out = p.inputStream.bufferedReader().readText()
+            p.waitFor()
+            val limpio = out.lineSequence()
+                .filter { it.contains("NHB") && !it.contains("beginning") }
+                .takeLast(14).joinToString("\n")
+            texto = limpio.ifBlank { "(sin eventos todavia)" }
+        } catch (t: Throwable) {
+            texto = "error: ${t.message}"
+        }
+    }
+}
+
 @Composable
-fun PantallaPrincipal(
-    onIniciar: () -> Unit,
-    onParar: () -> Unit,
-    onPedirLogs: () -> Unit,
+fun Pantalla(
+    tieneLogs: Boolean,
+    escuchando: Boolean,
+    accesibilidad: Boolean,
     onAccesibilidad: () -> Unit,
-    onTorchOn: () -> Unit,
-    onTorchOff: () -> Unit
+    onLogcat: () -> Unit,
+    onTorch: (Boolean) -> Unit,
+    onProbar: (Key) -> Unit,
+    onRefrescar: () -> Unit
 ) {
-    var expandido by remember { mutableStateOf<Key?>(null) }
-    var editando by remember { mutableStateOf<Pair<ButtonDef, Gesture>?>(null) }
-    var conPayload by remember { mutableStateOf<Pair<ButtonDef, Gesture>?>(null) }
+    var elegido by remember { mutableStateOf<Pair<Key, Gesture>?>(null) }
+    var conPayload by remember { mutableStateOf<Pair<Key, Gesture>?>(null) }
+    var prueba by remember { mutableStateOf<Action?>(null) }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("NHB · remapeo de botones") },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color(0xFF1B2430), titleContentColor = Color.White
-                )
+    Column(Modifier.fillMaxSize()) {
+        // ---- Cabecera ----
+        Box(
+            Modifier.fillMaxWidth().background(Color(0xFF1B2430)).padding(14.dp)
+        ) {
+            Text(
+                "NHB · remapeo de botones",
+                color = Color.White, fontWeight = FontWeight.Bold, fontSize = 19.sp
             )
         }
-    ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize().padding(12.dp)) {
-            EstadoCard(tieneLogs, escuchando, accesibilidad,
-                onPedirLogs, onIniciar, onParar, onAccesibilidad, onTorchOn, onTorchOff)
-            Spacer(Modifier.height(10.dp))
-            Text("Botones", color = Color.White, fontWeight = FontWeight.Bold,
-                fontSize = 18.sp, modifier = Modifier.padding(vertical = 4.dp))
+
+        Column(Modifier.fillMaxSize().padding(12.dp)) {
             LazyColumn(Modifier.fillMaxSize()) {
-                items(Buttons.ALL) { btn ->
-                    BotonCard(
-                        btn = btn,
-                        abierto = expandido == btn.key,
-                        onToggle = { expandido = if (expandido == btn.key) null else btn.key },
-                        onElegir = { g -> editando = btn to g }
+
+                // ---- 1) LINTERNA: lo primero de todo, siempre visible ----
+                item { Titulo("LINTERNA") }
+                item {
+                    Card(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                        Column(Modifier.padding(12.dp)) {
+                            Row(Modifier.fillMaxWidth()) {
+                                Button(
+                                    onClick = { onTorch(true) },
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFFFFB300),
+                                        contentColor = Color.Black
+                                    )
+                                ) { Text("ENCENDER") }
+                                Spacer(Modifier.width(8.dp))
+                                OutlinedButton(
+                                    onClick = { onTorch(false) },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Apagar") }
+                            }
+                            Text(
+                                "Para asignarla a un boton abajo: elige el boton y el gesto.",
+                                color = Color(0xFF9FB3C8), fontSize = 11.sp,
+                                modifier = Modifier.padding(top = 8.dp)
+                            )
+                        }
+                    }
+                }
+
+                // ---- 2) ESTADO ----
+                item { Titulo("ESTADO") }
+                item {
+                    Card(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                        Column(Modifier.padding(12.dp)) {
+                            Estado(
+                                "Accesibilidad (necesaria para los botones)",
+                                accesibilidad,
+                                if (accesibilidad) null else "Activar", onAccesibilidad,
+                                obligatorio = true
+                            )
+                            Sep()
+                            Estado(
+                                "Permiso de logs (diagnostico)",
+                                tieneLogs,
+                                if (tieneLogs) if (escuchando) "Detener" else "Escuchar" else "Dar permiso",
+                                onLogcat, obligatorio = false
+                            )
+                            Sep()
+                            Estado("Motor de acciones (accesibilidad)",
+                                ActionExecutor.servicio != null, null, {}, obligatorio = false)
+                            Spacer(Modifier.height(8.dp))
+                            Row {
+                                OutlinedButton(onClick = onRefrescar, modifier = Modifier.weight(1f)) {
+                                    Text("Refrescar estado")
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                OutlinedButton(
+                                    onClick = { PanelDebug.mostrar = !PanelDebug.mostrar },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text(if (PanelDebug.mostrar) "Ocultar log" else "Ver log") }
+                            }
+                            if (PanelDebug.mostrar) {
+                                Text(
+                                    PanelDebug.texto, color = Color(0xFF8FA8BF), fontSize = 10.sp,
+                                    modifier = Modifier.padding(top = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // ---- 3) PROBAR ACCIONES SIN TOCAR BOTONES ----
+                item { Titulo("PROBAR UNA ACCION (sin tocar ningun boton)") }
+                item {
+                    Card(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                        Column(Modifier.padding(12.dp)) {
+                            MenuAcciones(
+                                titulo = "Elige una accion y se ejecuta al momento:",
+                                actual = prueba,
+                                onElegir = { a -> prueba = a; ActionExecutor.run(
+                                    AppCtx.ctx ?: return@MenuAcciones, a, "") }
+                            )
+                        }
+                    }
+                }
+
+                // ---- 4) BOTONES Y GESTOS ----
+                item { Titulo("BOTONES Y GESTOS") }
+                item {
+                    Text(
+                        "Toca cualquier gesto para elegir su accion.",
+                        color = Color(0xFF9FB3C8), fontSize = 12.sp,
+                        modifier = Modifier.padding(bottom = 8.dp)
                     )
+                }
+                items(Buttons.ALL) { btn ->
+                    BotonCard(btn) { g -> elegido = btn.key to g }
+                }
+                item { Spacer(Modifier.height(20.dp)) }
+            }
+        }
+    }
+
+    // ---- Selector de accion: PANTALLA COMPLETA y desplazable, linterna arriba ----
+    elegido?.let { (key, gesto) ->
+        val botonLabel = Buttons.ALL.firstOrNull { it.key == key }?.label ?: key.label
+        Dialog(
+            onDismissRequest = { elegido = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(Modifier.fillMaxSize(), color = Color(0xFF101418)) {
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxWidth().background(Color(0xFF1B2430)).padding(14.dp)) {
+                        Column {
+                            Text(
+                                "Asignar accion a $botonLabel · ${gesto.label}",
+                                color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp
+                            )
+                            Text(
+                                "Desplaza para ver todas las opciones",
+                                color = Color(0xFF9FB3C8), fontSize = 11.sp
+                            )
+                        }
+                    }
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp)) {
+                        MenuAcciones(
+                            titulo = null,
+                            actual = Prefs.getAction(key, gesto),
+                            onElegir = { a ->
+                                Prefs.setAction(key, gesto, a)
+                                elegido = null
+                                if (a.needsPayload) conPayload = key to gesto
+                            }
+                        )
+                    }
+                    Box(Modifier.fillMaxWidth().background(Color(0xFF1B2430)).padding(10.dp)) {
+                        TextButton(
+                            onClick = { elegido = null },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Cerrar") }
+                    }
                 }
             }
         }
     }
 
-    editando?.let { (btn, g) ->
-        SelectorAccion(
-            titulo = "${btn.label} · ${g.label}",
-            actual = Prefs.getAction(btn.key, g),
-            onCerrar = { editando = null },
-            onElegir = { a ->
-                Prefs.setAction(btn.key, g, a)
-                editando = null
-                if (a.needsPayload) conPayload = btn to g
-            }
-        )
-    }
-    conPayload?.let { (btn, g) ->
+    conPayload?.let { (key, gesto) ->
+        val botonLabel = Buttons.ALL.firstOrNull { it.key == key }?.label ?: key.label
         DialogoPayload(
-            titulo = "${btn.label} · ${g.label}",
-            inicial = Prefs.getPayload(btn.key, g),
-            onGuardar = { v -> Prefs.setPayload(btn.key, g, v); conPayload = null },
+            "$botonLabel · ${gesto.label}",
+            Prefs.getPayload(key, gesto),
+            onGuardar = { v -> Prefs.setPayload(key, gesto, v); conPayload = null },
             onCerrar = { conPayload = null }
         )
     }
 }
 
+/** Lista de acciones agrupada. La LINTERNA va siempre en primer lugar. */
 @Composable
-fun EstadoCard(
-    tieneLogs: Boolean, escuchando: Boolean, accesibilidad: Boolean,
-    onPedirLogs: () -> Unit, onIniciar: () -> Unit, onParar: () -> Unit,
-    onAccesibilidad: () -> Unit, onTorchOn: () -> Unit, onTorchOff: () -> Unit
+fun MenuAcciones(
+    titulo: String?,
+    actual: Action?,
+    onElegir: (Action) -> Unit
 ) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp)) {
-            Fila("Permiso de logs", tieneLogs, if (tieneLogs) null else "Dar permiso", onPedirLogs)
-            Spacer(Modifier.height(6.dp))
-            Fila("Escuchando botones", escuchando, null, {})
-            Spacer(Modifier.height(6.dp))
-            Fila("Accesibilidad (respaldo)", accesibilidad,
-                if (accesibilidad) null else "Activar", onAccesibilidad)
+    if (titulo != null) {
+        Text(titulo, color = Color.White, fontSize = 13.sp,
+            modifier = Modifier.padding(bottom = 6.dp))
+    }
+    val linterna = Action.entries.filter { it.group == ActionGroup.FLASHLIGHT }
+    val resto = Action.entries.filter { it.group != ActionGroup.FLASHLIGHT }
 
-            Spacer(Modifier.height(10.dp))
-            Button(onClick = { if (escuchando) onParar() else onIniciar() },
-                enabled = tieneLogs, modifier = Modifier.fillMaxWidth()) {
-                Text(if (escuchando) "Detener" else "Iniciar")
-            }
-            if (!tieneLogs) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Falta el permiso de logs. Pulsa \"Dar permiso\" (usa Shizuku) o, desde " +
-                            "un PC con cable: adb shell pm grant com.dref.nhb android.permission.READ_LOGS",
-                    color = Color(0xFFFFB74D), fontSize = 12.sp
-                )
-            }
+    Text("LINTERNA", color = Color(0xFFFFC107), fontWeight = FontWeight.Bold, fontSize = 13.sp,
+        modifier = Modifier.padding(top = 2.dp, bottom = 2.dp))
+    linterna.forEach { a -> FilaAccion(a, actual, onElegir) }
 
-            Spacer(Modifier.height(12.dp))
-            Text("Probar linterna", color = Color(0xFF9FB3C8), fontSize = 12.sp)
-            Spacer(Modifier.height(4.dp))
-            Row(Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = onTorchOn, modifier = Modifier.weight(1f)) { Text("Encender") }
-                Spacer(Modifier.width(6.dp))
-                OutlinedButton(onClick = onTorchOff, modifier = Modifier.weight(1f)) { Text("Apagar") }
-            }
-        }
+    for (grupo in ActionGroup.entries.filter { it != ActionGroup.FLASHLIGHT }) {
+        val lista = resto.filter { it.group == grupo }
+        if (lista.isEmpty()) continue
+        Text(
+            etiqueta(grupo), color = Color(0xFF64B5F6), fontWeight = FontWeight.Bold, fontSize = 13.sp,
+            modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+        )
+        lista.forEach { a -> FilaAccion(a, actual, onElegir) }
     }
 }
 
-@Composable
-fun Fila(titulo: String, ok: Boolean, boton: String?, onClick: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(10.dp).background(if (ok) Color(0xFF4CAF50) else Color(0xFFF44336)))
-        Spacer(Modifier.width(10.dp))
-        Text(titulo, color = Color.White, modifier = Modifier.weight(1f))
-        if (boton != null) TextButton(onClick = onClick) { Text(boton) }
-        else Text(if (ok) "OK" else "—", color = Color(0xFF4CAF50), fontSize = 12.sp)
-    }
+fun etiqueta(g: ActionGroup): String = when (g) {
+    ActionGroup.FLASHLIGHT -> "LINTERNA"
+    ActionGroup.NAV -> "NAVEGACION"
+    ActionGroup.MEDIA -> "MULTIMEDIA"
+    ActionGroup.SYSTEM -> "SISTEMA"
+    ActionGroup.APPS -> "ABRIR"
+    ActionGroup.ADVANCED -> "AVANZADO"
 }
 
 @Composable
-fun BotonCard(btn: ButtonDef, abierto: Boolean, onToggle: () -> Unit, onElegir: (Gesture) -> Unit) {
-    Card(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-        Column(Modifier.padding(12.dp)) {
-            Row(Modifier.fillMaxWidth().clickable { onToggle() },
-                verticalAlignment = Alignment.CenterVertically) {
-                Text(btn.label, color = Color.White, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f))
-                Text(if (abierto) "▲" else "▼", color = Color.Gray)
-            }
-            if (abierto) {
-                Spacer(Modifier.height(8.dp))
-                Gesture.entries.forEach { g ->
-                    val a = Prefs.getAction(btn.key, g)
-                    Row(Modifier.fillMaxWidth().clickable { onElegir(g) }.padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(g.label, color = Color(0xFF9FB3C8), modifier = Modifier.weight(1f))
-                        Text(a.label, color = if (a == Action.NONE) Color.Gray else Color(0xFF64B5F6))
-                    }
-                    Divider(color = Color(0xFF22303C))
-                }
-            }
-        }
+fun FilaAccion(a: Action, actual: Action?, onElegir: (Action) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onElegir(a) }.padding(vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(a.label, color = Color.White, modifier = Modifier.weight(1f), fontSize = 16.sp)
+        if (a == actual) Text("● elegida", color = Color(0xFF4CAF50), fontSize = 12.sp)
     }
+    Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF22303C)))
 }
 
 @Composable
-fun SelectorAccion(titulo: String, actual: Action, onElegir: (Action) -> Unit, onCerrar: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onCerrar,
-        title = { Text(titulo) },
-        confirmButton = { TextButton(onClick = onCerrar) { Text("Cerrar") } },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()).heightIn(max = 420.dp)) {
-                var grupoActual: ActionGroup? = null
-                Action.entries.forEach { a ->
-                    if (grupoActual != a.group) {
-                        grupoActual = a.group
-                        Text(nombreGrupo(a.group), color = Color(0xFF64B5F6),
-                            fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                            modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
-                    }
-                    Row(Modifier.fillMaxWidth().clickable { onElegir(a) }.padding(vertical = 9.dp)) {
-                        Text(a.label, modifier = Modifier.weight(1f))
-                        if (a == actual) Text("●", color = Color(0xFF4CAF50))
-                    }
-                }
-            }
-        }
+fun Titulo(t: String) {
+    Text(
+        t, color = Color(0xFF9FB3C8), fontWeight = FontWeight.Bold, fontSize = 12.sp,
+        modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)
     )
 }
 
-fun nombreGrupo(g: ActionGroup): String = when (g) {
-    ActionGroup.NAV -> "Navegacion"
-    ActionGroup.MEDIA -> "Multimedia"
-    ActionGroup.SYSTEM -> "Sistema (linterna aqui)"
-    ActionGroup.APPS -> "Abrir"
-    ActionGroup.ADVANCED -> "Avanzado"
+@Composable
+fun Sep() {
+    Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF22303C)))
 }
 
 @Composable
-fun DialogoPayload(titulo: String, inicial: String, onGuardar: (String) -> Unit, onCerrar: () -> Unit) {
+fun Estado(
+    titulo: String, ok: Boolean, boton: String?, onClick: () -> Unit, obligatorio: Boolean
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(10.dp).background(if (ok) Color(0xFF4CAF50) else Color(0xFFF44336)))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(titulo, color = Color.White, fontSize = 14.sp)
+            Text(
+                if (ok) "ACTIVO" else if (obligatorio) "DESACTIVADO · pulsar para activar"
+                else "inactivo",
+                color = if (ok) Color(0xFF4CAF50) else Color(0xFFF44336),
+                fontSize = 11.sp
+            )
+        }
+        if (boton != null) Button(onClick = onClick, shape = RoundedCornerShape(6.dp)) { Text(boton) }
+    }
+}
+
+@Composable
+fun BotonCard(btn: ButtonDef, onElegir: (Gesture) -> Unit) {
+    Card(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Text(btn.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Spacer(Modifier.height(4.dp))
+            Gesture.entries.forEach { g ->
+                val a = Prefs.getAction(btn.key, g)
+                Row(
+                    Modifier.fillMaxWidth().clickable { onElegir(g) }.padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(g.label, color = Color(0xFF9FB3C8), modifier = Modifier.weight(1f))
+                    Text(
+                        a.label,
+                        color = if (a == Action.NONE) Color(0xFF7A8A99) else Color(0xFF64B5F6)
+                    )
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF22303C)))
+            }
+        }
+    }
+}
+
+@Composable
+fun DialogoPayload(
+    titulo: String, inicial: String, onGuardar: (String) -> Unit, onCerrar: () -> Unit
+) {
     var texto by remember { mutableStateOf(inicial) }
     AlertDialog(
         onDismissRequest = onCerrar,
         title = { Text(titulo) },
         text = {
             Column {
-                Text("Paquete de app, URL o comando shell.", fontSize = 12.sp, color = Color.Gray)
+                Text(
+                    "Paquete de app, URL, comando shell o accion de broadcast.",
+                    fontSize = 12.sp, color = Color.Gray
+                )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = texto, onValueChange = { texto = it })
             }

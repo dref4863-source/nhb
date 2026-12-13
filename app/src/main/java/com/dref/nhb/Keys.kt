@@ -1,36 +1,53 @@
 package com.dref.nhb
 
-import java.util.Locale
-
 /**
- * Mecanismo de deteccion de botones = el MISMO que usa Button Mapper.
+ * Botones de hardware soportados.
  *
- * Button Mapper no usa accesibilidad para las teclas: lanza un proceso
- * `logcat -s InputReader:D WindowManager:D`, que lee los logs del sistema
- * (por eso tiene el permiso READ_LOGS concedido via Shizuku), y parsea:
+ * Se identifican de DOS formas, porque Android y este equipo no coinciden:
+ *   - keyCode: el codigo estandar de la tecla. Es la fuente FIABLE: el nombre
+ *     ("KEYCODE_VOLUME_UP") viene en el propio evento de accesibilidad y se
+ *     resuelve con KeyEvent.keyCodeFromString(). Ademas el codigo crudo (24, 4...)
+ *     tambien se admite.
+ *   - logName: como lo escribe el kernel/logcat (Btn_bixby, Btn_touch...).
+ *     Sirve para las lineas de logcat cuando el equipo si las emite.
  *
- *   D InputReader: Btn_bixby(0): value=1 when=...
- *   D InputReader: Btn_vol_up(0): value=1 when=...
- *   D WindowManager: interceptKeyTq keycode=3
- *
- * Aqui se replica igual: el proceso logcat se lanza con privilegios de
- * Shizuku (uid 2000) y cada pulsacion se detecta igual en Android 10.
+ * Dato del equipo: el volumen NO aparece como Btn_vol_up (sale como "Btn_touch"
+ * del touchscreen), asi que la unica forma de capturarlo es por keycode.
  */
-enum class Key(val logName: String, val keyCode: Int, val label: String) {
-    BIXBY("Btn_bixby", 219, "Bixby / Asistente"),
-    VOL_UP("Btn_vol_up", 24, "Volumen +"),
-    VOL_DOWN("Btn_vol_down", 25, "Volumen -"),
-    HOME("Btn_home", 3, "Inicio"),
-    BACK("Btn_back", 4, "Atras"),
-    RECENTS("Btn_app_switch", 187, "Recientes"),
-    POWER("Btn_power", 26, "Encendido"),
-    CAMERA("Btn_camera", 27, "Camara"),
-    HEADSET("Btn_headsethook", 79, "Auricular");
+enum class Key(
+    val keyCode: Int,
+    val logName: String,
+    val altLogName: String?,
+    val label: String
+) {
+    HOME(3, "Btn_home", null, "Inicio"),
+    BACK(4, "Btn_back", null, "Atras"),
+    RECENTS(187, "Btn_app_switch", "Btn_recent", "Recientes"),
+    VOL_UP(24, "Btn_vol_up", "Btn_volume_up", "Volumen +"),
+    VOL_DOWN(25, "Btn_vol_down", "Btn_volume_down", "Volumen -"),
+    BIXBY(219, "Btn_bixby", null, "Bixby"),
+    CAMERA(27, "Btn_camera", null, "Camara"),
+    POWER(26, "Btn_power", null, "Encendido");
 
     companion object {
-        fun byName(n: String): Key? = entries.firstOrNull { it.logName.equals(n, true) }
+        /** Por nombre de boton del kernel: "Btn_bixby". */
+        fun byLogName(n: String): Key? = entries.firstOrNull {
+            it.logName.equals(n, true) ||
+                    (it.altLogName != null && it.altLogName.equals(n, true))
+        }
+
+        /** Por codigo numerico de tecla: 219, 24... */
         fun byKeyCode(c: Int): Key? = entries.firstOrNull { it.keyCode == c }
+
+        /**
+         * Por nombre de tecla de Android: "KEYCODE_VOLUME_UP".
+         * Es la via mas fiable, porque el evento de accesibilidad nos da el
+         * nombre del codigo y asi no dependemos de ninguna tabla nuestra.
+         */
+        fun byNombreAndroid(nombre: String?): Key? {
+            if (nombre.isNullOrBlank()) return null
+            val c = android.view.KeyEvent.keyCodeFromString(nombre)
+            return if (c != android.view.KeyEvent.KEYCODE_UNKNOWN) byKeyCode(c) else null
+        }
     }
 }
-
-fun logcatArg(k: Key): String = k.logName.lowercase(Locale.US)

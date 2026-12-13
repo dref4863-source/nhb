@@ -6,48 +6,63 @@ import android.util.Log
 import android.view.KeyEvent
 
 /**
- * Convierte pulsaciones (down/up) en gestos: 1 toque, 2 toques o pulsacion larga,
- * y lanza la accion configurada. Se alimenta de dos fuentes:
- *   1) el lector de logcat (principal, sin Shizuku)
- *   2) el servicio de accesibilidad (respaldo, sin Shizuku)
- * Si ambas estan activas, se ignora la accesibilidad mientras el logcat responda,
- * para no contar dos veces la misma pulsacion.
+ * Convierte las pulsaciones en gestos (1 toque / 2 toques / pulsacion larga)
+ * y lanza la accion configurada.
+ *
+ * FUENTE PRINCIPAL: el servicio de accesibilidad (con filtrado de teclas),
+ * que es exactamente el mismo mecanismo que usa Button Mapper. Es la unica
+ * via que captura el volumen y Bixby en este equipo.
+ * FUENTE SECUNDARIA: el lector de logcat (por si el equipo emite Btn_xxx).
+ * Las dos fuentes se deduplican con DEDUP_MS para no contar doble.
  */
 object KeyGestures {
 
-    private const val DOBLE_MS = 350L
-    private const val LARGO_MS = 500L
+    private const val DOBLE_MS = 400L
+    private const val LARGO_MS = 450L
     private const val DEDUP_MS = 150L
+
+    /** Se alimenta desde que la pantalla esta bloqueada, si la accion existe. */
+    @Volatile var soloDesbloqueado = false
 
     private val abajoEn = HashMap<Key, Long>()
     private val ultimoTap = HashMap<Key, Long>()
-    private val ultimoLogcat = HashMap<Key, Long>()
+    private val ultimoAcc = HashMap<Key, Long>()
+    private val ultimoLog = HashMap<Key, Long>()
 
-    /** Desde el lector de logcat. */
+    /** Atajos: llama a la accion del GESTO 1 TOQUE (para pruebas). */
+    fun directo(ctx: Context, key: Key) {
+        val a = Prefs.getAction(key, Gesture.TAP)
+        if (a != Action.NONE) ActionExecutor.run(ctx, a, Prefs.getPayload(key, Gesture.TAP))
+    }
+
+    /** Fuente principal: accesibilidad. */
+    fun onAccessibilityKey(e: KeyEvent): Boolean {
+        val ctx = AppCtx.ctx ?: return false
+        val key = Key.byKeyCode(e.keyCode) ?: return false
+        val ahora = SystemClock.elapsedRealtime()
+        if (ahora - (ultimoLog[key] ?: 0L) < DEDUP_MS) return false
+        ultimoAcc[key] = ahora
+        Log.d("NHB-RAW", "tecla code=${e.keyCode} boton=${key.name} action=${e.action}")
+        if (e.action == KeyEvent.ACTION_DOWN) {
+            if (e.repeatCount == 0) abajoEn[key] = ahora
+            return false
+        }
+        if (e.action != KeyEvent.ACTION_UP) return false
+        resolver(ctx, key, ahora)
+        return false // nunca consumir: solo observar
+    }
+
+    /** Fuente secundaria: lector de logcat. */
     fun onEvent(ctx: Context, key: Key, pulsado: Boolean) {
         val ahora = SystemClock.elapsedRealtime()
-        ultimoLogcat[key] = ahora
+        if (ahora - (ultimoAcc[key] ?: 0L) < DEDUP_MS) return
+        ultimoLog[key] = ahora
+        Log.d("NHB-RAW", "logcat boton=${key.name} pulsado=$pulsado")
         if (pulsado) {
             abajoEn[key] = ahora
             return
         }
         resolver(ctx, key, ahora)
-    }
-
-    /** Desde el servicio de accesibilidad (respaldo). */
-    fun onKeyEvent(e: KeyEvent): Boolean {
-        val ctx = AppCtx.ctx ?: return false
-        val key = Key.byKeyCode(e.keyCode) ?: return false
-        val ahora = SystemClock.elapsedRealtime()
-        // Si el logcat acaba de ver esta tecla, es la misma pulsacion: se ignora.
-        if (ahora - (ultimoLogcat[key] ?: 0L) < DEDUP_MS) return false
-        if (e.action == KeyEvent.ACTION_DOWN) {
-            abajoEn[key] = ahora
-            return false
-        }
-        if (e.action != KeyEvent.ACTION_UP) return false
-        resolver(ctx, key, ahora)
-        return false // no consumir: solo observar
     }
 
     private fun resolver(ctx: Context, key: Key, ahora: Long) {
@@ -64,8 +79,8 @@ object KeyGestures {
             }
         }
         val accion = Prefs.getAction(key, gesto)
+        Log.d("NHB", "boton=${key.name} gesto=${gesto.name} duracion=${duracion}ms accion=${accion.name}")
         if (accion == Action.NONE) return
-        Log.d("NHB", "boton=${key.name} gesto=${gesto.name} accion=${accion.name} payload=${Prefs.getPayload(key, gesto).take(40)}")
         ActionExecutor.run(ctx, accion, Prefs.getPayload(key, gesto))
     }
 }

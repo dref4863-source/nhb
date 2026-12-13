@@ -14,11 +14,11 @@ enum class Gesture(val label: String) {
 }
 
 /** Grupo de acciones, solo para ordenar el menu. */
-enum class ActionGroup { NAV, MEDIA, SYSTEM, APPS, ADVANCED }
+enum class ActionGroup { FLASHLIGHT, NAV, MEDIA, SYSTEM, APPS, ADVANCED }
 
 /**
  * Todas las acciones que NHB puede ejecutar.
- * Todas salvo las puramente locales pasan por Shizuku (uid 2000).
+ * needsPayload = true -> al elegirla pide un dato extra (paquete, URL, comando).
  */
 enum class Action(
     val label: String,
@@ -26,6 +26,11 @@ enum class Action(
     val needsPayload: Boolean = false
 ) {
     NONE("Ninguna", ActionGroup.ADVANCED),
+
+    // --- BOTONES DEL DIALOGO: linterna PRIMERO, grupo propio ---
+    FLASHLIGHT_ON("Encender linterna", ActionGroup.FLASHLIGHT),
+    FLASHLIGHT_OFF("Apagar linterna", ActionGroup.FLASHLIGHT),
+    FLASHLIGHT("Linterna (alternar)", ActionGroup.FLASHLIGHT),
 
     BACK("Atras", ActionGroup.NAV),
     HOME("Inicio", ActionGroup.NAV),
@@ -39,10 +44,6 @@ enum class Action(
     VOLUME_UP("Subir volumen", ActionGroup.MEDIA),
     VOLUME_DOWN("Bajar volumen", ActionGroup.MEDIA),
 
-    // Linterna PRIMERO (es la mas usada).
-    FLASHLIGHT_ON("Encender linterna", ActionGroup.SYSTEM),
-    FLASHLIGHT_OFF("Apagar linterna", ActionGroup.SYSTEM),
-    FLASHLIGHT("Linterna (alternar)", ActionGroup.SYSTEM),
     SCREENSHOT("Captura de pantalla", ActionGroup.SYSTEM),
     ROTATE("Rotar pantalla", ActionGroup.SYSTEM),
     TOGGLE_ROTATION("Bloquear/desbloquear rotacion", ActionGroup.SYSTEM),
@@ -76,7 +77,7 @@ object Buttons {
         ButtonDef(Key.RECENTS, "Recientes"),
         ButtonDef(Key.VOL_UP, "Volumen +"),
         ButtonDef(Key.VOL_DOWN, "Volumen -"),
-        ButtonDef(Key.BIXBY, "Bixby (requiere Shizuku)"),
+        ButtonDef(Key.BIXBY, "Bixby"),
         ButtonDef(Key.CAMERA, "Camara"),
         ButtonDef(Key.POWER, "Encendido")
     )
