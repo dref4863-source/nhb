@@ -1,60 +1,58 @@
 package com.dref.nhb
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 
 /**
- * Convierte las pulsaciones en gestos (1 toque / 2 toques / pulsacion larga)
- * y lanza la accion configurada.
+ * Convierte las pulsaciones en gestos (1, 2, 3 toques o pulsacion larga) y
+ * lanza la accion configurada.
  *
- * ARREGLO DEL "DOBLE TOQUE" (esto era un fallo real):
- * El problema era que el 2 toques lleva SIEMPRE un "1 toque" delante (el primer
- * toque de la pareja), asi que al pulsar dos veces se disparaba la accion de
- * 1 toque Y la de 2 toques (se pisaban).
+ * v0.9.0:
+ *  - NUEVO gesto de 3 toques.
+ *  - PERFIL POR APP: si la app en primer plano tiene acciones propias, se usan;
+ *    si no, las generales (ver decidir()).
+ *  - Se avisa a ActionExecutor de la app en primer plano.
  *
- * Solucion (doble decision en dos fases, como hacen los remapeadores serios):
- *   1) Al soltar la tecla se espera una ventana corta (VENTANA_DOBLE_MS).
- *   2) Si en esa ventana llega un SEGUNDO toque  -> se ejecuta la accion de
- *      2 TOQUES y se CANCELA la de 1 toque.
- *   3) Si la ventana termina sin segundo toque -> recien ahi se ejecuta la
- *      accion de 1 TOQUE.
- * Resultado: pulsar una vez ejecuta SOLO 1 toque; pulsar dos veces ejecuta
- * SOLO 2 toques.
- *
- * FUENTES (solo las dos necesarias):
- *   - Accesibilidad -> volumen (y cualquier tecla estandar).
- *   - Hardware (getevent por Shizuku) -> Bixby.
- * Ambas se deduplican por si una tecla llega por las dos vias.
+ * FUENTES: accesibilidad (volumen) y hardware/getevent (Bixby).
  */
 object KeyGestures {
 
-    /** Ventana para decidir entre 1 y 2 toques. */
-    private const val VENTANA_DOBLE_MS = 400L
+    private const val VENTANA_DOBLE_MS = 400L   // ventana para el 2º toque
+    private const val VENTANA_TRIPLE_MS = 350L  // ventana extra para el 3er toque
+    private const val LARGO_MS = 500L           // a partir de aqui, pulsacion larga
 
-    /** A partir de aqui se considera pulsacion larga. */
-    private const val LARGO_MS = 500L
-
-    // --- estado por boton ---
     private val abajoEn = HashMap<Key, Long>()
-    private val ultimaCancelada = HashMap<Key, Long>()
-    private val primerToquePendiente = HashMap<Key, Long>()
+    private val pendiente = HashMap<Key, Long>()
+    private val contador = HashMap<Key, Int>()
 
-    /** Ultima tecla detectada, para mostrarla en pantalla (diagnostico). */
+    @Volatile private var paqueteFrente: String? = null
+
     @Volatile var ultimaTecla: String = "(ninguna todavía)"
     @Volatile var ultimaTeclaMs: Long = 0L
 
     fun reset() {
         abajoEn.clear()
-        ultimaCancelada.clear()
-        primerToquePendiente.clear()
+        pendiente.clear()
+        contador.clear()
     }
 
-    /** Lanza directamente la accion de un boton (boton de prueba de la UI). */
-    fun directo(ctx: Context, key: Key) {
-        val a = Prefs.getAction(key, Gesture.TAP)
-        if (a != Action.NONE) ActionExecutor.run(ctx, a, Prefs.getPayload(key, Gesture.TAP))
+    /** App en primer plano (lo envia el servicio de accesibilidad). */
+    fun setFrente(pkg: String?) {
+        paqueteFrente = pkg
+    }
+
+    /** Resuelve la accion segun el gesto y el perfil de la app en primer plano. */
+    private fun decidir(key: Key, g: Gesture): Pair<Action, String> {
+        val pkg = paqueteFrente
+        if (pkg != null) {
+            val a = Prefs.getActionPerfil(pkg, key, g)
+            if (a != null) return Pair(a, Prefs.getPayloadPerfil(pkg, key, g))
+        }
+        return Pair(Prefs.getAction(key, g), Prefs.getPayload(key, g))
     }
 
     /** Fuente 1: servicio de accesibilidad (volumen y teclas estandar). */
@@ -63,7 +61,7 @@ object KeyGestures {
         val key = Key.byKeyCode(e.keyCode) ?: return false
         registrarTecla("${key.label} (accesibilidad, codigo ${e.keyCode})")
         procesarFuente(ctx, key, e.action == KeyEvent.ACTION_DOWN, e.repeatCount)
-        return false // nunca consumir: solo observar
+        return false
     }
 
     /** Fuente 2: hardware (/dev/input via Shizuku). Imprescindible para Bixby. */
@@ -77,14 +75,8 @@ object KeyGestures {
     private fun procesarFuente(ctx: Context, key: Key, abajo: Boolean, repeticiones: Int) {
         val ahora = SystemClock.elapsedRealtime()
 
-        // NO hay deduplicacion: cada boton tiene UNA sola fuente (Bixby por
-        // hardware, volumen por accesibilidad), asi que no puede llegar dos
-        // veces. Ademas una deduplicacion por tiempo romperia el "2 toques"
-        // rapido, porque el segundo toque llega pocos milisegundos despues.
         if (abajo) {
-            if (repeticiones == 0) {
-                abajoEn[key] = ahora
-            }
+            if (repeticiones == 0) abajoEn[key] = ahora
             return
         }
 
@@ -92,60 +84,54 @@ object KeyGestures {
         val duracion = ahora - inicio
         abajoEn.remove(key)
 
+        // --- Pulsacion larga: se ejecuta ya y no cuenta para 1/2/3 toques ---
         if (duracion >= LARGO_MS) {
-            // Pulsacion larga: se ejecuta de inmediato y no participa en 1/2 toques.
-            val largo = Prefs.getAction(key, Gesture.LONG)
-            if (largo != Action.NONE) {
-                Log.d("NHB", "boton=${key.name} gesto=LONG accion=$largo")
-                ActionExecutor.run(ctx, largo, Prefs.getPayload(key, Gesture.LONG))
-            }
-            primerToquePendiente.remove(key)
-            return
-        }
-
-        // Toque corto.
-        // ¿Habia ya un primer toque esperando dentro de la ventana? Entonces
-        // ESTE es el segundo toque: se cancela el "1 toque" y se hace "2 toques".
-        val pendiente = primerToquePendiente[key]
-        if (pendiente != null && (inicio - pendiente) <= VENTANA_DOBLE_MS) {
-            primerToquePendiente.remove(key)
-            dispararDoble(ctx, key)
-            return
-        }
-
-        // Es el primer toque: se programa la accion de 1 TOQUE con un retardo,
-        // para dar tiempo a que llegue (o no) un segundo toque.
-        primerToquePendiente[key] = inicio
-        ultimaCancelada[key] = inicio
-        programarToqueUnico(ctx, key, inicio)
-    }
-
-    private fun programarToqueUnico(ctx: Context, key: Key, marca: Long) {
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            // Si la marca ya no es la ultima, este toque quedo cancelado
-            // (llego un segundo toque y se ejecuto "2 toques").
-            if (ultimaCancelada[key] != marca) return@postDelayed
-            // Si hay un toque pendiente mas reciente, este ya no vale.
-            if (primerToquePendiente[key] != marca) return@postDelayed
-            // Si la tecla volvio a estar pulsada, tambien se descarta.
-            if (abajoEn.containsKey(key)) return@postDelayed
-
-            val accion = Prefs.getAction(key, Gesture.TAP)
+            contador.remove(key)
+            pendiente.remove(key)
+            val (accion, payload) = decidir(key, Gesture.LONG)
             if (accion != Action.NONE) {
-                Log.d("NHB", "boton=${key.name} gesto=TAP accion=$accion")
-                ActionExecutor.run(ctx, accion, Prefs.getPayload(key, Gesture.TAP))
+                Log.d("NHB", "boton=${key.name} gesto=LONG accion=$accion")
+                ActionExecutor.run(ctx, accion, payload)
             }
-        }, VENTANA_DOBLE_MS)
+            return
+        }
+
+        // --- Toque corto: cuenta y se programa la decision (1/2/3) ---
+        val n = (contador[key] ?: 0) + 1
+        contador[key] = n
+        pendiente[key] = ahora
+        programar(ctx, key, ahora, n)
     }
 
-    /** Se llama al detectar el segundo toque: cancela el 1 toque y hace el 2. */
-    private fun dispararDoble(ctx: Context, key: Key) {
-        ultimaCancelada[key] = -1L
-        val accion = Prefs.getAction(key, Gesture.DOUBLE)
-        if (accion != Action.NONE) {
-            Log.d("NHB", "boton=${key.name} gesto=DOUBLE accion=$accion")
-            ActionExecutor.run(ctx, accion, Prefs.getPayload(key, Gesture.DOUBLE))
+    /**
+     * Programa la decision de gesto para el toque numero [n].
+     *  - Si n==1: espera VENTANA_DOBLE_MS. Si no llega un 2º toque -> 1 toque.
+     *  - Si n==2: espera VENTANA_TRIPLE_MS. Si no llega un 3er toque -> 2 toques.
+     *  - Si n>=3: ejecuta 3 toques inmediatamente.
+     */
+    private fun programar(ctx: Context, key: Key, marca: Long, n: Int) {
+        val espera = when {
+            n >= 3 -> 0L
+            n == 2 -> VENTANA_TRIPLE_MS
+            else -> VENTANA_DOBLE_MS
         }
+        Handler(Looper.getMainLooper()).postDelayed({
+            // si el estado cambio (llego otro toque o se reinicio), este ya no vale
+            if (pendiente[key] != marca) return@postDelayed
+            if ((contador[key] ?: 0) != n) return@postDelayed
+            contador.remove(key)
+            pendiente.remove(key)
+            val gesto = when (n) {
+                1 -> Gesture.TAP
+                2 -> Gesture.DOUBLE
+                else -> Gesture.TRIPLE
+            }
+            val (accion, payload) = decidir(key, gesto)
+            if (accion != Action.NONE) {
+                Log.d("NHB", "boton=${key.name} gesto=$gesto accion=$accion")
+                ActionExecutor.run(ctx, accion, payload)
+            }
+        }, espera)
     }
 
     private fun registrarTecla(texto: String) {

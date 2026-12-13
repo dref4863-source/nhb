@@ -15,3 +15,6 @@
 -keep class com.dref.nhb.NhbApp { *; }
 -keep class com.dref.nhb.MainActivity { *; }
 -keep class com.dref.nhb.KeysAccessibilityService { *; }
+# Cualquier subclase de AccessibilityService debe conservarse (el sistema la
+# instancia por nombre desde el manifiesto).
+-keep class * extends android.accessibilityservice.AccessibilityService { *; }
