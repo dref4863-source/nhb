@@ -2,18 +2,25 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Servicio en primer plano (escucha de logcat). -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- =====================================================================
+         Permiso para leer los logs del sistema (InputReader/WindowManager),
+         que es donde aparecen las pulsaciones de los botones de hardware
+         (incluido Bixby). Es el MISMO permiso que usa Button Mapper.
+         Se concede UNA sola vez (no requiere Shizuku ni root):
+             adb shell pm grant com.dref.nhb android.permission.READ_LOGS
+         y queda concedido permanentemente hasta que se revoque.
+         ===================================================================== -->
+    <uses-permission android:name="android.permission.READ_LOGS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- Shizuku es OPCIONAL: solo para acciones concretas (captura, shell...). -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- La linterna (Camera2) y abrir la camara. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.FLASHLIGHT" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
-    <!-- Se concede con Shizuku:
-         pm grant com.dref.nhb android.permission.WRITE_SECURE_SETTINGS -->
-    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
-        tools:ignore="ProtectedPermissions" />
 
     <application
         android:allowBackup="true"
@@ -33,13 +40,31 @@
             </intent-filter>
         </activity>
 
-        <!-- Escucha los botones leyendo los logs del sistema con Shizuku
-             (mecanismo identico al de Button Mapper: logcat InputReader). -->
+        <!-- 1) DETECCION PRINCIPAL (sin Shizuku): escucha de los logs del sistema.
+             Sale gratis del permiso READ_LOGS concedido una vez. -->
         <service
             android:name=".LogcatService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- 2) RESPALDO (sin Shizuku): servicio de accesibilidad. Segun el
+             equipo, recibe tambien las teclas de hardware; refuerza la deteccion.
+             Se activa en Ajustes > Accesibilidad > NHB. -->
+        <service
+            android:name=".KeysAccessibilityService"
+            android:exported="true"
+            android:label="@string/service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- 3) Acciones que si necesitan shell (captura, fuerza parada...):
+             el proveedor de Shizuku. Es opcional. -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"

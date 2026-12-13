@@ -1,9 +1,11 @@
 package com.dref.nhb
 
+import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -21,7 +23,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import rikka.shizuku.Shizuku
 
 class MainActivity : ComponentActivity() {
 
@@ -31,18 +32,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Prefs.init(this)
         AppCtx.ctx = applicationContext
-
-        Shizuku.addRequestPermissionResultListener { _, grant ->
-            shizukuGranted = grant == PackageManager.PERMISSION_GRANTED
-            if (grant == PackageManager.PERMISSION_GRANTED) iniciarEscucha()
-        }
-
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 Surface(Modifier.fillMaxSize(), color = Color(0xFF101418)) {
                     PantallaPrincipal(
-                        onPedirShizuku = { pedirShizuku() },
-                        onToggleEscucha = { activa -> if (activa) iniciarEscucha() else pararEscucha() },
+                        onIniciar = { iniciar() },
+                        onParar = { parar() },
+                        onPedirLogs = { pedirLogsConShizuku() },
+                        onAccesibilidad = { abrirAccesibilidad() },
                         onTorchOn = { TorchController.encender(applicationContext) },
                         onTorchOff = { TorchController.apagar(applicationContext) }
                     )
@@ -53,55 +50,72 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        shizukuDisponible = Shell.disponible()
-        shizukuGranted = permisoShizukuConcedido()
+        tieneLogs = checkSelfPermission(Manifest.permission.READ_LOGS) == PackageManager.PERMISSION_GRANTED
         escuchando = KeyLogReader.activo()
+        accesibilidad = estaAccesibilidadActiva()
     }
 
-    private fun iniciarEscucha() {
-        if (!permisoShizukuConcedido()) return
+    private fun iniciar() {
+        if (!tieneLogs) {
+            pedirLogsConShizuku()
+            return
+        }
         val i = Intent(this, LogcatService::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
         escuchando = true
     }
 
-    private fun pararEscucha() {
+    private fun parar() {
         stopService(Intent(this, LogcatService::class.java))
         KeyLogReader.detener()
         escuchando = false
     }
 
-    private fun pedirShizuku() {
+    /** Intenta concederse READ_LOGS por Shizuku (comodidad). Si no, el usuario
+     *  puede hacerlo desde el PC con: adb shell pm grant com.dref.nhb
+     *  android.permission.READ_LOGS */
+    private fun pedirLogsConShizuku() {
         try {
-            if (!Shizuku.pingBinder()) return
-            if (Shizuku.isPreV11()) return
-            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
-                shizukuGranted = true
-                iniciarEscucha()
+            val sh = Class.forName("rikka.shizuku.Shizuku")
+            val ping = sh.getMethod("pingBinder").invoke(null) as Boolean
+            if (!ping) return
+            val granted = sh.getMethod("checkSelfPermission").invoke(null) as Int
+            if (granted != PackageManager.PERMISSION_GRANTED) {
+                sh.getMethod("requestPermission", Int::class.javaPrimitiveType).invoke(null, permCode)
                 return
             }
-            Shizuku.requestPermission(permCode)
         } catch (t: Throwable) {
+            return
         }
+        Shell.runViaShizuku("pm grant com.dref.nhb android.permission.READ_LOGS")
+        tieneLogs = checkSelfPermission(Manifest.permission.READ_LOGS) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun permisoShizukuConcedido(): Boolean = try {
-        Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-    } catch (t: Throwable) {
-        false
+    private fun abrirAccesibilidad() {
+        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    }
+
+    private fun estaAccesibilidadActiva(): Boolean {
+        val esperado = "$packageName/${KeysAccessibilityService::class.java.name}"
+        val activos = Settings.Secure.getString(
+            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        return activos.split(':').any { it.equals(esperado, true) }
     }
 }
 
-// ---- estado compartido (fuera de Compose para refrescar en onResume) ----
+// ---- estado compartido ----
+private var tieneLogs by mutableStateOf(false)
 private var escuchando by mutableStateOf(false)
-private var shizukuDisponible by mutableStateOf(false)
-private var shizukuGranted by mutableStateOf(false)
+private var accesibilidad by mutableStateOf(false)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PantallaPrincipal(
-    onPedirShizuku: () -> Unit,
-    onToggleEscucha: (Boolean) -> Unit,
+    onIniciar: () -> Unit,
+    onParar: () -> Unit,
+    onPedirLogs: () -> Unit,
+    onAccesibilidad: () -> Unit,
     onTorchOn: () -> Unit,
     onTorchOff: () -> Unit
 ) {
@@ -114,19 +128,17 @@ fun PantallaPrincipal(
             TopAppBar(
                 title = { Text("NHB · remapeo de botones") },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color(0xFF1B2430),
-                    titleContentColor = Color.White
+                    containerColor = Color(0xFF1B2430), titleContentColor = Color.White
                 )
             )
         }
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().padding(12.dp)) {
-            EstadoCard(escuchando, shizukuGranted, onPedirShizuku, onToggleEscucha, onTorchOn, onTorchOff)
+            EstadoCard(tieneLogs, escuchando, accesibilidad,
+                onPedirLogs, onIniciar, onParar, onAccesibilidad, onTorchOn, onTorchOff)
             Spacer(Modifier.height(10.dp))
-            Text(
-                "Botones", color = Color.White, fontWeight = FontWeight.Bold,
-                fontSize = 18.sp, modifier = Modifier.padding(vertical = 4.dp)
-            )
+            Text("Botones", color = Color.White, fontWeight = FontWeight.Bold,
+                fontSize = 18.sp, modifier = Modifier.padding(vertical = 4.dp))
             LazyColumn(Modifier.fillMaxSize()) {
                 items(Buttons.ALL) { btn ->
                     BotonCard(
@@ -152,15 +164,11 @@ fun PantallaPrincipal(
             }
         )
     }
-
     conPayload?.let { (btn, g) ->
         DialogoPayload(
             titulo = "${btn.label} · ${g.label}",
             inicial = Prefs.getPayload(btn.key, g),
-            onGuardar = { v ->
-                Prefs.setPayload(btn.key, g, v)
-                conPayload = null
-            },
+            onGuardar = { v -> Prefs.setPayload(btn.key, g, v); conPayload = null },
             onCerrar = { conPayload = null }
         )
     }
@@ -168,41 +176,40 @@ fun PantallaPrincipal(
 
 @Composable
 fun EstadoCard(
-    escuchando: Boolean,
-    shizuku: Boolean,
-    onShizuku: () -> Unit,
-    onToggle: (Boolean) -> Unit,
-    onTorchOn: () -> Unit,
-    onTorchOff: () -> Unit
+    tieneLogs: Boolean, escuchando: Boolean, accesibilidad: Boolean,
+    onPedirLogs: () -> Unit, onIniciar: () -> Unit, onParar: () -> Unit,
+    onAccesibilidad: () -> Unit, onTorchOn: () -> Unit, onTorchOff: () -> Unit
 ) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp)) {
+            Fila("Permiso de logs", tieneLogs, if (tieneLogs) null else "Dar permiso", onPedirLogs)
+            Spacer(Modifier.height(6.dp))
             Fila("Escuchando botones", escuchando, null, {})
-            Spacer(Modifier.height(8.dp))
-            Fila("Shizuku", shizuku, if (shizuku) null else "Pedir permiso", onShizuku)
+            Spacer(Modifier.height(6.dp))
+            Fila("Accesibilidad (respaldo)", accesibilidad,
+                if (accesibilidad) null else "Activar", onAccesibilidad)
+
             Spacer(Modifier.height(10.dp))
-            Button(
-                onClick = { onToggle(!escuchando) },
-                enabled = shizuku,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(if (escuchando) "Detener escucha" else "Iniciar escucha")
+            Button(onClick = { if (escuchando) onParar() else onIniciar() },
+                enabled = tieneLogs, modifier = Modifier.fillMaxWidth()) {
+                Text(if (escuchando) "Detener" else "Iniciar")
             }
-            Spacer(Modifier.height(8.dp))
+            if (!tieneLogs) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Falta el permiso de logs. Pulsa \"Dar permiso\" (usa Shizuku) o, desde " +
+                            "un PC con cable: adb shell pm grant com.dref.nhb android.permission.READ_LOGS",
+                    color = Color(0xFFFFB74D), fontSize = 12.sp
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
             Text("Probar linterna", color = Color(0xFF9FB3C8), fontSize = 12.sp)
             Spacer(Modifier.height(4.dp))
             Row(Modifier.fillMaxWidth()) {
                 OutlinedButton(onClick = onTorchOn, modifier = Modifier.weight(1f)) { Text("Encender") }
                 Spacer(Modifier.width(6.dp))
                 OutlinedButton(onClick = onTorchOff, modifier = Modifier.weight(1f)) { Text("Apagar") }
-            }
-            if (!shizuku) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "NHB necesita Shizuku (ya lo tienes) para leer los logs del sistema " +
-                            "donde aparecen las pulsaciones, igual que hace Button Mapper.",
-                    color = Color(0xFFFFB74D), fontSize = 12.sp
-                )
             }
         }
     }
@@ -211,10 +218,7 @@ fun EstadoCard(
 @Composable
 fun Fila(titulo: String, ok: Boolean, boton: String?, onClick: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(10.dp)
-                .background(if (ok) Color(0xFF4CAF50) else Color(0xFFF44336))
-        )
+        Box(Modifier.size(10.dp).background(if (ok) Color(0xFF4CAF50) else Color(0xFFF44336)))
         Spacer(Modifier.width(10.dp))
         Text(titulo, color = Color.White, modifier = Modifier.weight(1f))
         if (boton != null) TextButton(onClick = onClick) { Text(boton) }
@@ -223,18 +227,11 @@ fun Fila(titulo: String, ok: Boolean, boton: String?, onClick: () -> Unit) {
 }
 
 @Composable
-fun BotonCard(
-    btn: ButtonDef,
-    abierto: Boolean,
-    onToggle: () -> Unit,
-    onElegir: (Gesture) -> Unit
-) {
+fun BotonCard(btn: ButtonDef, abierto: Boolean, onToggle: () -> Unit, onElegir: (Gesture) -> Unit) {
     Card(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
         Column(Modifier.padding(12.dp)) {
-            Row(
-                Modifier.fillMaxWidth().clickable { onToggle() },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(Modifier.fillMaxWidth().clickable { onToggle() },
+                verticalAlignment = Alignment.CenterVertically) {
                 Text(btn.label, color = Color.White, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f))
                 Text(if (abierto) "▲" else "▼", color = Color.Gray)
@@ -243,10 +240,8 @@ fun BotonCard(
                 Spacer(Modifier.height(8.dp))
                 Gesture.entries.forEach { g ->
                     val a = Prefs.getAction(btn.key, g)
-                    Row(
-                        Modifier.fillMaxWidth().clickable { onElegir(g) }.padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Row(Modifier.fillMaxWidth().clickable { onElegir(g) }.padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
                         Text(g.label, color = Color(0xFF9FB3C8), modifier = Modifier.weight(1f))
                         Text(a.label, color = if (a == Action.NONE) Color.Gray else Color(0xFF64B5F6))
                     }
@@ -258,12 +253,7 @@ fun BotonCard(
 }
 
 @Composable
-fun SelectorAccion(
-    titulo: String,
-    actual: Action,
-    onElegir: (Action) -> Unit,
-    onCerrar: () -> Unit
-) {
+fun SelectorAccion(titulo: String, actual: Action, onElegir: (Action) -> Unit, onCerrar: () -> Unit) {
     AlertDialog(
         onDismissRequest = onCerrar,
         title = { Text(titulo) },
@@ -274,11 +264,9 @@ fun SelectorAccion(
                 Action.entries.forEach { a ->
                     if (grupoActual != a.group) {
                         grupoActual = a.group
-                        Text(
-                            nombreGrupo(a.group), color = Color(0xFF64B5F6),
+                        Text(nombreGrupo(a.group), color = Color(0xFF64B5F6),
                             fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                            modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)
-                        )
+                            modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
                     }
                     Row(Modifier.fillMaxWidth().clickable { onElegir(a) }.padding(vertical = 9.dp)) {
                         Text(a.label, modifier = Modifier.weight(1f))
@@ -293,18 +281,13 @@ fun SelectorAccion(
 fun nombreGrupo(g: ActionGroup): String = when (g) {
     ActionGroup.NAV -> "Navegacion"
     ActionGroup.MEDIA -> "Multimedia"
-    ActionGroup.SYSTEM -> "Sistema"
+    ActionGroup.SYSTEM -> "Sistema (linterna aqui)"
     ActionGroup.APPS -> "Abrir"
     ActionGroup.ADVANCED -> "Avanzado"
 }
 
 @Composable
-fun DialogoPayload(
-    titulo: String,
-    inicial: String,
-    onGuardar: (String) -> Unit,
-    onCerrar: () -> Unit
-) {
+fun DialogoPayload(titulo: String, inicial: String, onGuardar: (String) -> Unit, onCerrar: () -> Unit) {
     var texto by remember { mutableStateOf(inicial) }
     AlertDialog(
         onDismissRequest = onCerrar,

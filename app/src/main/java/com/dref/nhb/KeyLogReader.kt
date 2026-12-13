@@ -7,12 +7,16 @@ import java.io.InputStreamReader
 import java.util.regex.Pattern
 
 /**
- * Lee los logs del sistema con Shizuku y detecta las pulsaciones de botones.
- * Es el MISMO metodo que usa Button Mapper (logcat -s InputReader:D WindowManager:D).
+ * DETECCION PRINCIPAL (sin Shizuku ni root).
+ *
+ * Lanza el propio proceso `logcat -s InputReader:D WindowManager:D` con la app
+ * misma: funciona en cuanto la app tiene el permiso READ_LOGS concedido UNA vez
+ * (`pm grant com.dref.nhb android.permission.READ_LOGS`), exactamente igual que
+ * hace Button Mapper. No hace falta Shizuku para esto.
  *
  * Formatos que maneja:
  *   InputReader: Btn_bixby(0): value=1 when=...
- *   InputReader: Btn_vol_up(0): value=1 when=...
+ *   InputReader: Btn_touch(5): value=1 when=...
  *   WindowManager: interceptKeyTq keycode=3
  */
 object KeyLogReader {
@@ -26,20 +30,22 @@ object KeyLogReader {
 
     fun iniciar(ctx: Context) {
         if (proceso != null) return
-        val cmd = "logcat -T 200 -s InputReader:D WindowManager:D"
-        val p = Shell.startProcess(cmd)
-        if (p == null) {
-            Log.w(TAG, "no se pudo lanzar logcat (Shizuku no disponible)")
+        val p: Process = try {
+            ProcessBuilder("logcat", "-s", "InputReader:D", "WindowManager:D")
+                .redirectErrorStream(true)
+                .start()
+        } catch (t: Throwable) {
+            Log.e(TAG, "no se pudo lanzar logcat: ${t.message}")
             return
         }
         proceso = p
-        Log.i(TAG, "logcat iniciado")
+        Log.i(TAG, "logcat iniciado (pid=${pidDe(p)})")
         val t = Thread {
             try {
                 BufferedReader(InputStreamReader(p.inputStream)).use { r ->
-                    var linea: String?
-                    while (r.readLine().also { linea = it } != null) {
-                        procesar(ctx, linea!!)
+                    while (true) {
+                        val linea = r.readLine() ?: break
+                        procesar(ctx, linea)
                     }
                 }
             } catch (t: Throwable) {
@@ -62,8 +68,15 @@ object KeyLogReader {
 
     fun activo(): Boolean = proceso != null
 
+    private fun pidDe(p: Process): Long = try {
+        val f = p.javaClass.getDeclaredField("pid")
+        f.isAccessible = true
+        f.getLong(p)
+    } catch (t: Throwable) {
+        -1
+    }
+
     private fun procesar(ctx: Context, linea: String) {
-        // 1) Pulsaciones de boton fisico
         val m = RE_BTN.matcher(linea)
         if (m.find()) {
             val nombre = m.group(1) ?: return
@@ -74,7 +87,6 @@ object KeyLogReader {
             KeyGestures.onEvent(ctx, key, presionado)
             return
         }
-        // 2) Fallback: keycode del WindowManager
         val k = RE_KEYCODE.matcher(linea)
         if (k.find()) {
             val code = k.group(1)?.toIntOrNull() ?: return

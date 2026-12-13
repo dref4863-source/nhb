@@ -39,9 +39,10 @@ enum class Action(
     VOLUME_UP("Subir volumen", ActionGroup.MEDIA),
     VOLUME_DOWN("Bajar volumen", ActionGroup.MEDIA),
 
-    FLASHLIGHT("Linterna (alternar)", ActionGroup.SYSTEM),
+    // Linterna PRIMERO (es la mas usada).
     FLASHLIGHT_ON("Encender linterna", ActionGroup.SYSTEM),
     FLASHLIGHT_OFF("Apagar linterna", ActionGroup.SYSTEM),
+    FLASHLIGHT("Linterna (alternar)", ActionGroup.SYSTEM),
     SCREENSHOT("Captura de pantalla", ActionGroup.SYSTEM),
     ROTATE("Rotar pantalla", ActionGroup.SYSTEM),
     TOGGLE_ROTATION("Bloquear/desbloquear rotacion", ActionGroup.SYSTEM),
