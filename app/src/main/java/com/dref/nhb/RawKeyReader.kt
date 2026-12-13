@@ -85,9 +85,13 @@ object RawKeyReader {
         } catch (t: Throwable) {
             return
         }
-        // Solo interesan las teclas conocidas; el resto (tactil, etc.) se ignora
-        // para no gastar nada procesandolas.
+        // Solo interesan las teclas que NO llegan por accesibilidad. En este equipo
+        // eso es unicamente Bixby: el volumen ya lo entrega la accesibilidad, asi
+        // que si lo procesasemos tambien aqui se contaria DOS veces (una por
+        // cada via) y ademas gastaria de mas. De este modo las dos fuentes se
+        // reparten el trabajo sin solaparse.
         val key = Key.byLinuxCode(codigo) ?: return
+        if (key != Key.BIXBY) return
         KeyGestures.onHardware(ctx, key, abajo)
     }
 }
