@@ -7,22 +7,21 @@ import java.io.InputStreamReader
 import java.util.regex.Pattern
 
 /**
- * CAPTURA AVANZADA: lee las pulsaciones DIRECTAMENTE DEL HARDWARE.
+ * CAPTURA DEL HARDWARE (imprescindible para BIXBY).
  *
- * Por que hace falta: en este Note 9 el boton Bixby emite el codigo Linux
- * 0x2bf (703), que NO esta mapeado en ningun fichero .kl del sistema. Al no
- * estar mapeado, Android lo descarta y NUNCA lo entrega a la app ni al servicio
- * de accesibilidad. Se ha comprobado con datos:
- *   - `getevent -lt` SI muestra "EV_KEY 02bf DOWN/UP" en /dev/input/event9
- *     cuando se pulsa Bixby.
- *   - el servicio de accesibilidad, en cambio, solo recibe 24 (volumen).
+ * Motivo: el boton Bixby de este Note 9 emite el codigo Linux 0x2bf (703), que
+ * NO esta mapeado en ningun .kl. Android, al no reconocerlo, lo DESCARTA y
+ * nunca lo entrega ni a la app ni al servicio de accesibilidad.
  *
- * Un app normal no puede leer /dev/input, pero Shizuku SI: su proceso corre
+ * Un app normal no puede leer /dev/input, pero el proceso de Shizuku si: corre
  * como uid 2000 (shell), que pertenece al grupo "input". Por eso se lanza
  * `getevent -lt` A TRAVES DE SHIZUKU y se interpreta su salida.
  *
- * Sin Shizuku, esta funcion simplemente no se activa (el resto de botones
- * -volumen, sobre todo- siguen funcionando por accesibilidad).
+ * Para las teclas de volumen esta captura es REDUNDANTE (ya llegan por
+ * accesibilidad); se acepta igualmente y el motor de gestos deduplica.
+ *
+ * NOTA: se lanza `getevent -lt` restringido a las teclas que nos interesan
+ * (-S mostraria todos los switches; sin filtro es mas barato no pedir nada).
  */
 object RawKeyReader {
 
@@ -34,22 +33,21 @@ object RawKeyReader {
 
     fun estaActivo(): Boolean = activo
 
-    /** Lanza `getevent -lt` con Shizuku y empieza a interpretar su salida. */
     fun iniciar(ctx: Context) {
         if (activo) return
         if (!Shell.disponible()) {
-            Log.w(TAG, "Shizuku no esta disponible: no se puede leer el hardware")
+            Log.w(TAG, "Shizuku no disponible: sin captura de hardware (Bixby no funcionara)")
             return
         }
         val p = Shell.startProcess("exec getevent -lt") ?: run {
-            Log.w(TAG, "no se pudo lanzar getevent por Shizuku")
+            Log.w(TAG, "no se pudo lanzar getevent")
             return
         }
         proceso = p
         activo = true
-        Log.i(TAG, "getevent iniciado por Shizuku (captura del hardware)")
+        Log.i(TAG, "captura de hardware iniciada (getevent por Shizuku)")
 
-        val hilo = Thread {
+        Thread {
             try {
                 BufferedReader(InputStreamReader(p.inputStream)).use { r ->
                     while (true) {
@@ -58,15 +56,12 @@ object RawKeyReader {
                     }
                 }
             } catch (t: Throwable) {
-                Log.w(TAG, "lector de hardware terminado: ${t.message}")
+                Log.w(TAG, "captura terminada: ${t.message}")
             } finally {
                 activo = false
                 proceso = null
-                Log.w(TAG, "captura de hardware detenida")
             }
-        }
-        hilo.isDaemon = true
-        hilo.start()
+        }.apply { isDaemon = true }.start()
     }
 
     fun detener() {
@@ -76,17 +71,12 @@ object RawKeyReader {
         } catch (t: Throwable) {
         }
         proceso = null
-        // Por si quedase suelto algun getevent dentro del proceso de Shizuku.
-        try {
-            Shell.startProcess("killall getevent")
-        } catch (t: Throwable) {
-        }
     }
 
-    /** Una linea tipo: "[ 931188.61] /dev/input/event9: EV_KEY  02bf  DOWN" */
+    /** Linea tipo: "[ 931188.61] /dev/input/event9: EV_KEY  02bf  DOWN" */
     private fun interpretar(ctx: Context, linea: String) {
         if (!linea.contains("EV_KEY")) return
-        val m = RE.matcher(linea) ?: return
+        val m = RE.matcher(linea)
         if (!m.find()) return
         val hex = m.group(1) ?: return
         val abajo = m.group(2) == "DOWN"
@@ -95,11 +85,9 @@ object RawKeyReader {
         } catch (t: Throwable) {
             return
         }
-        val key = Key.byLinuxCode(codigo) ?: run {
-            Log.d(TAG, "codigo de hardware sin mapear: $hex ($codigo)")
-            return
-        }
-        Log.d("NHB-KEY", "HARDWARE codigo=$hex ($codigo) boton=${key.name} down=$abajo")
+        // Solo interesan las teclas conocidas; el resto (tactil, etc.) se ignora
+        // para no gastar nada procesandolas.
+        val key = Key.byLinuxCode(codigo) ?: return
         KeyGestures.onHardware(ctx, key, abajo)
     }
 }

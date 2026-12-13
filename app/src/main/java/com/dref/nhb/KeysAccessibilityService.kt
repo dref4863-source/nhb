@@ -32,9 +32,10 @@ class KeysAccessibilityService : AccessibilityService() {
         instance = this
         ActionExecutor.servicio = this
         aplicarFlagsDeTeclado()
-        // Captura del hardware (imprescindible para Bixby): lee /dev/input
-        // a traves de Shizuku. Si Shizuku no esta, no pasa nada: el resto de
-        // botones siguen funcionando por accesibilidad.
+        // Solo reinicia el motor de gestos (por si quedo algun estado viejo).
+        KeyGestures.reset()
+        // Captura del hardware, imprescindible para Bixby (lee /dev/input por
+        // Shizuku). Si Shizuku no esta, el volumen sigue funcionando.
         try {
             RawKeyReader.iniciar(applicationContext)
         } catch (t: Throwable) {
@@ -76,7 +77,6 @@ class KeysAccessibilityService : AccessibilityService() {
 
     override fun onKeyEvent(event: KeyEvent?): Boolean {
         val e = event ?: return false
-        Log.d("NHB-KEY", "tecla nombre=${e.keyCode} action=${e.action} repeat=${e.repeatCount}")
         return try {
             KeyGestures.onAccessibilityKey(e)
         } catch (t: Throwable) {

@@ -3,25 +3,18 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!-- =====================================================================
-         Permiso para leer los logs del sistema (InputReader/WindowManager).
-         Es el MISMO permiso que usa Button Mapper. En este Note 9 la deteccion
-         real la hace el servicio de ACCESIBILIDAD, pero se declara igualmente
-         porque el lector de logcat es la fuente secundaria y aporta
-         informacion de diagnostico.
+         SOLO LOS PERMISOS IMPRESCINDIBLES (limpieza de la v0.7.0):
+           - CAMERA / FLASHLIGHT : la linterna (se enciende por Camera2).
+           - WAKE_LOCK           : que la linterna no se apague con la pantalla.
+           - VIBRATE             : avisos.
+         SE HAN QUITADO: READ_LOGS (ya no se leen logs), POST_NOTIFICATIONS y
+         el servicio en primer plano (ya no hay notificacion fija), mas todos
+         los permisos que solo usaban las acciones eliminadas.
          ===================================================================== -->
-    <uses-permission android:name="android.permission.READ_LOGS"
-        tools:ignore="ProtectedPermissions" />
-
-    <uses-permission android:name="android.permission.VIBRATE" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.FLASHLIGHT" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
-    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
-        tools:ignore="QueryAllPackagesPermission" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
         android:name=".NhbApp"
@@ -42,9 +35,9 @@
             </intent-filter>
         </activity>
 
-        <!-- DETECCION PRINCIPAL: servicio de accesibilidad con filtrado de teclas.
-             Es exactamente lo que usa Button Mapper y NO necesita Shizuku.
-             Se activa en Ajustes > Accesibilidad > NHB. -->
+        <!-- UNICA FUENTE DE DETECCION (junto con la captura de hardware):
+             servicio de accesibilidad con filtrado de teclas forzado en runtime.
+             Es lo mismo que usa Button Mapper y NO necesita Shizuku. -->
         <service
             android:name=".KeysAccessibilityService"
             android:exported="true"
@@ -58,14 +51,8 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <!-- FUENTE SECUNDARIA (diagnostico): escucha de los logs del sistema. -->
-        <service
-            android:name=".LogcatService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-
-        <!-- Acciones que si necesitan shell (force-stop, comando libre...):
-             el proveedor de Shizuku. Es OPCIONAL. -->
+        <!-- Shizuku: SOLO se usa para leer /dev/input (captura del hardware),
+             imprescindible para el boton Bixby. No se usa para acciones. -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"

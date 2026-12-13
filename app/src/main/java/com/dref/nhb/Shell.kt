@@ -5,9 +5,11 @@ import java.io.BufferedReader
 import java.lang.reflect.Method
 
 /**
- * Puente con Shizuku. Es OPCIONAL: la deteccion de botones NO lo necesita.
- * Solo se usa para acciones que requieren shell (captura, force-stop, etc.)
- * y para conceder el permiso READ_LOGS de forma comoda desde la propia app.
+ * Puente con Shizuku.
+ *
+ * En esta version se usa SOLO para una cosa: lanzar `getevent` y poder leer
+ * /dev/input (captura del hardware), que es la unica via de captar el boton
+ * Bixby de este Note 9 (su codigo 0x2bf no esta mapeado en ningun .kl).
  *
  * En la version 13.1.5 del API de Shizuku, newProcess no es publico: se invoca
  * por reflexion. Si no esta disponible se degrada devolviendo null.
