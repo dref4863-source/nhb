@@ -4,9 +4,6 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 
 /**
  * Convierte las pulsaciones en gestos (1 toque / 2 toques / pulsacion larga)
@@ -45,7 +42,7 @@ object KeyGestures {
     private val primerToquePendiente = HashMap<Key, Long>()
 
     /** Ultima tecla detectada, para mostrarla en pantalla (diagnostico). */
-    var ultimaTecla by mutableStateOf("(ninguna todavia)")
+    @Volatile var ultimaTecla: String = "(ninguna todavía)"
     @Volatile var ultimaTeclaMs: Long = 0L
 
     fun reset() {

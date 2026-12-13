@@ -1,71 +1,278 @@
 package com.dref.nhb
 
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.app.Activity
 
 /**
- * Interfaz de NHB (version ligera).
+ * Interfaz de NHB con VISTAS NATIVAS de Android (v0.8.0).
  *
- * Se ha quitado todo lo que gastaba sin aportar: permiso de logs, lector de
- * logcat, servicio en primer plano y las acciones que no se usan. Quedan solo:
- *   - 3 botones: Bixby, Volumen +, Volumen -
- *   - 2 fuentes: accesibilidad (volumen) y hardware (Bixby)
- *   - acciones de linterna, navegacion y abrir apps
+ * Antes se usaba Jetpack Compose, que añadia ~40 MB de codigo al APK y lo
+ * dejaba en ~50 MB. Con vistas nativas (LinearLayout, TextView, Button...) el
+ * APK baja a unos pocos MB, porque no hay que empaquetar ninguna libreria de
+ * interfaz.
+ *
+ * Se construye la pantalla a mano, sin XML, para que sea facil de leer.
  */
-class MainActivity : ComponentActivity() {
+class MainActivity : Activity() {
 
-    private var accesibilidad by mutableStateOf(false)
-    private var hardware by mutableStateOf(false)
+    private lateinit var tvUltima: TextView
+    private lateinit var puntoAcc: TextView
+    private lateinit var estadoAcc: TextView
+    private lateinit var puntoHw: TextView
+    private lateinit var estadoHw: TextView
+
+    private val reloj = Handler(Looper.getMainLooper())
+    private val cadaSegundo = object : Runnable {
+        override fun run() {
+            refrescarUltimaTecla()
+            reloj.postDelayed(this, 1000)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppCtx.ctx = applicationContext
         Prefs.init(this)
-        setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
-                Surface(Modifier.fillMaxSize(), color = Color(0xFF101418)) {
-                    Pantalla(
-                        accesibilidad = accesibilidad,
-                        hardware = hardware,
-                        onAccesibilidad = { abrirAccesibilidad() },
-                        onReintentarHardware = { reintentarHardware() },
-                        onTorch = { on -> if (on) TorchController.encender(applicationContext) else TorchController.apagar(applicationContext) },
-                        onRefrescar = { refrescar() }
-                    )
-                }
-            }
-        }
+        setContentView(construirPantalla())
     }
 
     override fun onResume() {
         super.onResume()
-        refrescar()
+        refrescarEstado()
+        reloj.post(cadaSegundo)
     }
 
-    private fun refrescar() {
-        accesibilidad = accesibilidadActiva()
-        hardware = RawKeyReader.estaActivo()
+    override fun onPause() {
+        super.onPause()
+        reloj.removeCallbacks(cadaSegundo)
+    }
+
+    // ---------------------------------------------------------------- interfaz
+
+    private fun construirPantalla(): View {
+        val raiz = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF101418.toInt())
+            layoutParams = ViewGroup.LayoutParams(MATCH, MATCH)
+        }
+
+        // --- Barra de titulo ---
+        raiz.addView(TextView(this).apply {
+            text = "NHB · remapeo de botones"
+            setTextColor(Color.WHITE)
+            textSize = 19f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(14), dp(16), dp(14), dp(16))
+            setBackgroundColor(0xFF1B2430.toInt())
+        })
+
+        val scroll = ScrollView(this)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(24))
+        }
+        scroll.addView(col, ViewGroup.LayoutParams(MATCH, WRAP))
+        raiz.addView(scroll, LinearLayout.LayoutParams(MATCH, MATCH))
+
+        // --- 0) Ultima tecla detectada ---
+        col.addView(tarjeta().apply {
+            addView(etiqueta("ÚLTIMA TECLA DETECTADA", 0xFFFFC107.toInt()))
+            tvUltima = TextView(this@MainActivity).apply {
+                text = "(ninguna todavía)"
+                setTextColor(0xFF64B5F6.toInt())
+                textSize = 16f
+                setPadding(0, dp(4), 0, 0)
+            }
+            addView(tvUltima)
+        })
+
+        // --- 1) Estado (solo dos: accesibilidad y hardware) ---
+        col.addView(titulo("ESTADO"))
+        col.addView(tarjeta().apply {
+            puntoAcc = punto()
+            estadoAcc = estadoTexto()
+            addView(filaEstado(
+                "Accesibilidad (volumen, navegación)",
+                puntoAcc, estadoAcc,
+                "Activar", { abrirAccesibilidad() }
+            ))
+            addView(separador())
+            puntoHw = punto()
+            estadoHw = estadoTexto()
+            addView(filaEstado(
+                "Captura de hardware · Bixby (Shizuku)",
+                puntoHw, estadoHw,
+                "Reintentar", { reintentarHardware() }
+            ))
+        })
+
+        // --- 2) Linterna ---
+        col.addView(titulo("LINTERNA"))
+        col.addView(tarjeta().apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(botonLleno("ENCENDER", 0xFFFFB300.toInt(), { TorchController.encender(applicationContext) }),
+                LinearLayout.LayoutParams(0, WRAP, 1f))
+            addView(View(this@MainActivity).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(8), 0)
+            })
+            addView(botonContorno("Apagar", { TorchController.apagar(applicationContext) }),
+                LinearLayout.LayoutParams(0, WRAP, 1f))
+        })
+
+        // --- 3) Botones y gestos ---
+        col.addView(titulo("BOTONES Y GESTOS"))
+        Buttons.ALL.forEach { btn ->
+            col.addView(tarjeta().apply {
+                addView(TextView(this@MainActivity).apply {
+                    text = btn.label
+                    setTextColor(Color.WHITE)
+                    textSize = 16f
+                    setTypeface(null, Typeface.BOLD)
+                })
+                Gesture.entries.forEach { g ->
+                    val actual = Prefs.getAction(btn.key, g)
+                    addView(filaGesto(g.label, actual.label,
+                        actual != Action.NONE,
+                        { abrirSelector(btn.key, g) }))
+                    addView(separador())
+                }
+            })
+        }
+
+        return raiz
+    }
+
+    /** Panel con fondo y esquinas redondeadas. */
+    private fun tarjeta(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setBackgroundColor(0xFF1A2330.toInt())
+        setPadding(dp(12), dp(12), dp(12), dp(12))
+        layoutParams = LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = dp(8) }
+    }
+
+    private fun titulo(t: String): TextView = TextView(this).apply {
+        text = t
+        setTextColor(0xFF9FB3C8.toInt())
+        textSize = 12f
+        setTypeface(null, Typeface.BOLD)
+        setPadding(0, dp(10), 0, dp(6))
+    }
+
+    private fun etiqueta(t: String, color: Int): TextView = TextView(this).apply {
+        text = t
+        setTextColor(color)
+        textSize = 12f
+        setTypeface(null, Typeface.BOLD)
+    }
+
+    private fun punto(): TextView = TextView(this).apply {
+        text = "●"
+        textSize = 14f
+        setTextColor(0xFFF44336.toInt())
+    }
+
+    private fun estadoTexto(): TextView = TextView(this).apply {
+        text = "DESACTIVADO"
+        setTextColor(0xFFF44336.toInt())
+        textSize = 11f
+    }
+
+    private fun separador(): View = View(this).apply {
+        setBackgroundColor(0xFF22303C.toInt())
+        layoutParams = LinearLayout.LayoutParams(MATCH, 1).apply { topMargin = dp(8); bottomMargin = dp(8) }
+    }
+
+    private fun filaEstado(
+        texto: String, punto: TextView, estado: TextView,
+        etiquetaBoton: String, onClick: () -> Unit
+    ): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(punto, LinearLayout.LayoutParams(WRAP, WRAP).apply { rightMargin = dp(10) })
+        addView(LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@MainActivity).apply {
+                text = texto
+                setTextColor(Color.WHITE)
+                textSize = 14f
+            })
+            addView(estado)
+        }, LinearLayout.LayoutParams(0, WRAP, 1f))
+        addView(Button(this@MainActivity).apply {
+            text = etiquetaBoton
+            setOnClickListener { onClick() }
+        })
+    }
+
+    private fun filaGesto(
+        gesto: String, accion: String, tieneAccion: Boolean, onClick: () -> Unit
+    ): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, dp(12), 0, dp(12))
+        isClickable = true
+        setOnClickListener { onClick() }
+        addView(TextView(this@MainActivity).apply {
+            text = gesto
+            setTextColor(0xFF9FB3C8.toInt())
+            textSize = 14f
+        }, LinearLayout.LayoutParams(0, WRAP, 1f))
+        addView(TextView(this@MainActivity).apply {
+            text = accion
+            setTextColor(if (tieneAccion) 0xFF64B5F6.toInt() else 0xFF7A8A99.toInt())
+            textSize = 14f
+        })
+    }
+
+    private fun botonLleno(texto: String, color: Int, onClick: () -> Unit): Button =
+        Button(this).apply {
+            text = texto
+            setBackgroundColor(color)
+            setTextColor(Color.BLACK)
+            setOnClickListener { onClick() }
+        }
+
+    private fun botonContorno(texto: String, onClick: () -> Unit): Button =
+        Button(this).apply {
+            text = texto
+            setOnClickListener { onClick() }
+        }
+
+    // -------------------------------------------------------- estados y acciones
+
+    private fun refrescarUltimaTecla() {
+        tvUltima.text = KeyGestures.ultimaTecla
+        val ms = KeyGestures.ultimaTeclaMs
+        if (ms > 0) {
+            val seg = (SystemClock.elapsedRealtime() - ms) / 1000
+            tvUltima.text = "${KeyGestures.ultimaTecla}  (hace ${seg} s)"
+        }
+    }
+
+    private fun refrescarEstado() {
+        val acc = accesibilidadActiva()
+        puntoAcc.setTextColor(if (acc) 0xFF4CAF50.toInt() else 0xFFF44336.toInt())
+        estadoAcc.text = if (acc) "ACTIVO" else "DESACTIVADO (pulsa Activar)"
+        estadoAcc.setTextColor(if (acc) 0xFF4CAF50.toInt() else 0xFFF44336.toInt())
+
+        val hw = RawKeyReader.estaActivo()
+        puntoHw.setTextColor(if (hw) 0xFF4CAF50.toInt() else 0xFFF44336.toInt())
+        estadoHw.text = if (hw) "ACTIVO" else "DESACTIVADO (pulsa Reintentar)"
+        estadoHw.setTextColor(if (hw) 0xFF4CAF50.toInt() else 0xFFF44336.toInt())
     }
 
     private fun accesibilidadActiva(): Boolean {
@@ -87,277 +294,58 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Relanza la captura de hardware (util si Shizuku se reinicio). */
     private fun reintentarHardware() {
         RawKeyReader.detener()
         RawKeyReader.iniciar(applicationContext)
-        refrescar()
-    }
-}
-
-@Composable
-fun Pantalla(
-    accesibilidad: Boolean,
-    hardware: Boolean,
-    onAccesibilidad: () -> Unit,
-    onReintentarHardware: () -> Unit,
-    onTorch: (Boolean) -> Unit,
-    onRefrescar: () -> Unit
-) {
-    var elegido by remember { mutableStateOf<Pair<Key, Gesture>?>(null) }
-    var conPayload by remember { mutableStateOf<Pair<Key, Gesture>?>(null) }
-
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxWidth().background(Color(0xFF1B2430)).padding(14.dp)) {
-            Text(
-                "NHB · remapeo de botones",
-                color = Color.White, fontWeight = FontWeight.Bold, fontSize = 19.sp
-            )
-        }
-
-        LazyColumn(Modifier.fillMaxSize().padding(12.dp)) {
-
-            // ---- 0) Última tecla detectada (verificacion inmediata) ----
-            item {
-                var tick by remember { mutableStateOf(0) }
-                LaunchedEffect(Unit) {
-                    while (true) {
-                        kotlinx.coroutines.delay(1000)
-                        tick++
-                    }
-                }
-                Card(
-                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF17242E))
-                ) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(
-                            "ÚLTIMA TECLA DETECTADA",
-                            color = Color(0xFFFFC107), fontWeight = FontWeight.Bold, fontSize = 12.sp
-                        )
-                        Text(
-                            KeyGestures.ultimaTecla, color = Color(0xFF64B5F6), fontSize = 16.sp,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                        val ms = KeyGestures.ultimaTeclaMs
-                        if (ms > 0 && tick >= 0) {
-                            val seg = (android.os.SystemClock.elapsedRealtime() - ms) / 1000
-                            Text("hace ${seg} s", color = Color(0xFF9FB3C8), fontSize = 11.sp)
-                        }
-                    }
-                }
-            }
-
-            // ---- 1) ESTADO (solo 2 elementos: lo minimo imprescindible) ----
-            item { Titulo("ESTADO") }
-            item {
-                Card(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                    Column(Modifier.padding(12.dp)) {
-                        Estado(
-                            "Accesibilidad (volumen, navegacion)",
-                            accesibilidad, if (accesibilidad) null else "Activar", onAccesibilidad
-                        )
-                        Sep()
-                        Estado(
-                            "Captura de hardware · Bixby (Shizuku)",
-                            hardware, if (hardware) null else "Reintentar", onReintentarHardware
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedButton(onClick = onRefrescar, modifier = Modifier.fillMaxWidth()) {
-                            Text("Refrescar estado")
-                        }
-                    }
-                }
-            }
-
-            // ---- 2) LINTERNA (acceso rapido) ----
-            item { Titulo("LINTERNA") }
-            item {
-                Card(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                    Row(Modifier.padding(12.dp)) {
-                        Button(
-                            onClick = { onTorch(true) },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFFFFB300), contentColor = Color.Black
-                            )
-                        ) { Text("ENCENDER") }
-                        Spacer(Modifier.width(8.dp))
-                        OutlinedButton(onClick = { onTorch(false) }, modifier = Modifier.weight(1f)) {
-                            Text("Apagar")
-                        }
-                    }
-                }
-            }
-
-            // ---- 3) BOTONES Y GESTOS ----
-            item { Titulo("BOTONES Y GESTOS") }
-            items(Buttons.ALL) { btn ->
-                BotonCard(btn) { g -> elegido = btn.key to g }
-            }
-            item { Spacer(Modifier.height(20.dp)) }
-        }
+        refrescarEstado()
     }
 
-    // ---- Selector de accion a pantalla completa (linterna arriba) ----
-    elegido?.let { (key, gesto) ->
+    /** Selector de accion: dialogo nativo a pantalla completa, LINterna arriba. */
+    private fun abrirSelector(key: Key, gesto: Gesture) {
         val botonLabel = Buttons.ALL.firstOrNull { it.key == key }?.label ?: key.label
-        Dialog(
-            onDismissRequest = { elegido = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Surface(Modifier.fillMaxSize(), color = Color(0xFF101418)) {
-                Column(Modifier.fillMaxSize()) {
-                    Box(Modifier.fillMaxWidth().background(Color(0xFF1B2430)).padding(14.dp)) {
-                        Column {
-                            Text(
-                                "Asignar accion a $botonLabel · ${gesto.label}",
-                                color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp
-                            )
-                            Text(
-                                "Desplaza para ver todas las opciones",
-                                color = Color(0xFF9FB3C8), fontSize = 11.sp
-                            )
-                        }
-                    }
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp)) {
-                        MenuAcciones(Prefs.getAction(key, gesto)) { a ->
-                            Prefs.setAction(key, gesto, a)
-                            elegido = null
-                            if (a.needsPayload) conPayload = key to gesto
-                        }
-                    }
-                    Box(Modifier.fillMaxWidth().background(Color(0xFF1B2430)).padding(10.dp)) {
-                        TextButton(onClick = { elegido = null }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Cerrar")
-                        }
-                    }
-                }
+        val acciones = Action.entries
+        val etiquetas = acciones.map { it.label }.toTypedArray()
+        val actual = Prefs.getAction(key, gesto)
+
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Asignar a $botonLabel · ${gesto.label}")
+            .setSingleChoiceItems(etiquetas, acciones.indexOf(actual)) { dlg, which ->
+                val a = acciones[which]
+                Prefs.setAction(key, gesto, a)
+                dlg.dismiss()
+                if (a.needsPayload) pedirPayload(key, gesto)
+                else { findViewById<View>(android.R.id.content).post { recrearVista() } }
             }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun pedirPayload(key: Key, gesto: Gesture) {
+        val campo = android.widget.EditText(this).apply {
+            setText(Prefs.getPayload(key, gesto))
+            hint = "paquete de app o URL"
         }
-    }
-
-    conPayload?.let { (key, gesto) ->
-        val botonLabel = Buttons.ALL.firstOrNull { it.key == key }?.label ?: key.label
-        DialogoPayload(
-            "$botonLabel · ${gesto.label}",
-            Prefs.getPayload(key, gesto),
-            onGuardar = { v -> Prefs.setPayload(key, gesto, v); conPayload = null },
-            onCerrar = { conPayload = null }
-        )
-    }
-}
-
-/** Lista de acciones agrupada; la LINTERNA siempre va primero. */
-@Composable
-fun MenuAcciones(actual: Action, onElegir: (Action) -> Unit) {
-    val linterna = Action.entries.filter { it.group == ActionGroup.FLASHLIGHT }
-    val resto = Action.entries.filter { it.group != ActionGroup.FLASHLIGHT }
-
-    Text("LINTERNA", color = Color(0xFFFFC107), fontWeight = FontWeight.Bold, fontSize = 13.sp)
-    linterna.forEach { a -> FilaAccion(a, actual, onElegir) }
-
-    for (grupo in ActionGroup.entries.filter { it != ActionGroup.FLASHLIGHT }) {
-        val lista = resto.filter { it.group == grupo }
-        if (lista.isEmpty()) continue
-        Text(
-            etiqueta(grupo), color = Color(0xFF64B5F6), fontWeight = FontWeight.Bold, fontSize = 13.sp,
-            modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
-        )
-        lista.forEach { a -> FilaAccion(a, actual, onElegir) }
-    }
-}
-
-fun etiqueta(g: ActionGroup): String = when (g) {
-    ActionGroup.FLASHLIGHT -> "LINTERNA"
-    ActionGroup.NAV -> "NAVEGACION"
-    ActionGroup.APPS -> "ABRIR"
-}
-
-@Composable
-fun FilaAccion(a: Action, actual: Action, onElegir: (Action) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable { onElegir(a) }.padding(vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(a.label, color = Color.White, modifier = Modifier.weight(1f), fontSize = 16.sp)
-        if (a == actual) Text("● elegida", color = Color(0xFF4CAF50), fontSize = 12.sp)
-    }
-    Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF22303C)))
-}
-
-@Composable
-fun Titulo(t: String) {
-    Text(
-        t, color = Color(0xFF9FB3C8), fontWeight = FontWeight.Bold, fontSize = 12.sp,
-        modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)
-    )
-}
-
-@Composable
-fun Sep() {
-    Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF22303C)))
-}
-
-@Composable
-fun Estado(titulo: String, ok: Boolean, boton: String?, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(Modifier.size(10.dp).background(if (ok) Color(0xFF4CAF50) else Color(0xFFF44336)))
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(titulo, color = Color.White, fontSize = 14.sp)
-            Text(
-                if (ok) "ACTIVO" else "DESACTIVADO",
-                color = if (ok) Color(0xFF4CAF50) else Color(0xFFF44336), fontSize = 11.sp
-            )
-        }
-        if (boton != null) Button(onClick = onClick, shape = RoundedCornerShape(6.dp)) { Text(boton) }
-    }
-}
-
-@Composable
-fun BotonCard(btn: ButtonDef, onElegir: (Gesture) -> Unit) {
-    Card(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-        Column(Modifier.padding(12.dp)) {
-            Text(btn.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Spacer(Modifier.height(4.dp))
-            Gesture.entries.forEach { g ->
-                val a = Prefs.getAction(btn.key, g)
-                Row(
-                    Modifier.fillMaxWidth().clickable { onElegir(g) }.padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(g.label, color = Color(0xFF9FB3C8), modifier = Modifier.weight(1f))
-                    Text(
-                        a.label,
-                        color = if (a == Action.NONE) Color(0xFF7A8A99) else Color(0xFF64B5F6)
-                    )
-                }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF22303C)))
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Dato extra")
+            .setView(campo)
+            .setPositiveButton("Guardar") { _, _ ->
+                Prefs.setPayload(key, gesto, campo.text.toString())
+                recrearVista()
             }
-        }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
-}
 
-@Composable
-fun DialogoPayload(
-    titulo: String, inicial: String, onGuardar: (String) -> Unit, onCerrar: () -> Unit
-) {
-    var texto by remember { mutableStateOf(inicial) }
-    AlertDialog(
-        onDismissRequest = onCerrar,
-        title = { Text(titulo) },
-        text = {
-            Column {
-                Text("Paquete de app o URL.", fontSize = 12.sp, color = Color.Gray)
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = texto, onValueChange = { texto = it })
-            }
-        },
-        confirmButton = { TextButton(onClick = { onGuardar(texto) }) { Text("Guardar") } },
-        dismissButton = { TextButton(onClick = onCerrar) { Text("Cancelar") } }
-    )
+    /** Reconstruye la pantalla para reflejar los cambios de accion. */
+    private fun recrearVista() {
+        setContentView(construirPantalla())
+        refrescarEstado()
+    }
+
+    private fun dp(n: Int): Int = (n * resources.displayMetrics.density).toInt()
+
+    companion object {
+        private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+        private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+    }
 }

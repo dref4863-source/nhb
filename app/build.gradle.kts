@@ -1,7 +1,6 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
-    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 /*
@@ -9,7 +8,6 @@ plugins {
  * Si el workflow aporta las propiedades KEYSTORE_* (desde los Secrets) se firma
  * con el keystore propio, de modo que todos los builds son actualizables entre si
  * (pm install -r sin desinstalar). Si no, se cae a la clave de debug.
- * Las propiedades se leen fuera del bloque android() a proposito.
  */
 val ksPath: String? = findProperty("KEYSTORE_PATH") as String?
 val ksPassword: String? = findProperty("KEYSTORE_PASSWORD") as String?
@@ -25,8 +23,8 @@ android {
         applicationId = "com.dref.nhb"
         minSdk = 24
         targetSdk = 34
-        versionCode = 62
-        versionName = "0.7.2"
+        versionCode = 70
+        versionName = "0.8.0"
     }
 
     if (hasKeystore) {
@@ -42,7 +40,19 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            /*
+             * MINIFICACION ACTIVADA (esto es lo que hace pequena la app).
+             *  - isMinifyEnabled  : R8 elimina el codigo que no se usa.
+             *  - isShrinkResources: quita los recursos que no se usan.
+             *  - isDebuggable=false: nada de instrumentacion de pruebas.
+             */
+            isMinifyEnabled = true
+            isShrinkResources = true
+            isDebuggable = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             signingConfig = if (hasKeystore) signingConfigs.getByName("firma")
                             else signingConfigs.getByName("debug")
         }
@@ -54,9 +64,6 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-    buildFeatures {
-        compose = true
-    }
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -64,20 +71,19 @@ android {
     }
 }
 
+/*
+ * DEPENDENCIAS MINIMAS (v0.8.0):
+ * Se ha ELIMINADO por completo Jetpack Compose (ui, material3 y
+ * material-icons-extended). Compose + los iconos añadian ~40 MB de codigo al
+ * APK. La interfaz ahora se construye con las VISTAS nativas de Android
+ * (0 MB extra) desde MainActivity.
+ *
+ * Queda solo:
+ *  - core-ktx       : utilidades basicas de Kotlin (pequena).
+ *  - shizuku api y provider : para leer /dev/input (captura de Bixby).
+ */
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.activity:activity-compose:1.9.2")
-    implementation("androidx.appcompat:appcompat:1.7.0")
-    implementation(platform("androidx.compose:compose-bom:2024.09.03"))
-    implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.ui:ui-graphics")
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
-
-    // Shizuku: ejecutar acciones que requieren shell (uid 2000) sin root.
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
-
-    debugImplementation("androidx.compose.ui:ui-tooling")
 }
