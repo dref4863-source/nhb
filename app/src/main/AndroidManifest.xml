@@ -2,22 +2,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Acciones basicas: apps, multimedia, linterna, brillo de ventana, etc. -->
-    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Servicio en primer plano (escucha de logcat). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- La linterna (Camera2) y abrir la camara. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.FLASHLIGHT" />
-    <uses-permission android:name="android.permission.REORDER_TASKS" />
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
-
-    <!-- Perfiles por app (saber que app esta en primer plano).
-         En Android 10 el equivalente es PACKAGE_USAGE_STATS. -->
-    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
-        tools:ignore="ProtectedPermissions" />
-    <!-- Permite cambiar ajustes seguros del sistema (p. ej. remapeos propios
-         del fabricante). Se concede con Shizuku:
+    <!-- Se concede con Shizuku:
          pm grant com.dref.nhb android.permission.WRITE_SECURE_SETTINGS -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
@@ -29,7 +22,6 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.NHB">
 
-        <!-- UI principal (Compose) -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -41,27 +33,13 @@
             </intent-filter>
         </activity>
 
-        <!-- Servicio que INTERCEPTA las pulsaciones de botones.
-             En Android 10 (sin root ni ROMs con keylayout remapeable)
-             interceptar las teclas de hardware fisico al 100% no esta
-             permitido por el sistema. Este servicio deja la arquitectura
-             lista: expone set_key_handler y, si el equipo lo permite
-             (ROM/root/version), aplica el remapeo. Ver README. -->
+        <!-- Escucha los botones leyendo los logs del sistema con Shizuku
+             (mecanismo identico al de Button Mapper: logcat InputReader). -->
         <service
-            android:name=".KeysAccessibilityService"
-            android:exported="true"
-            android:label="@string/service_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_service_config" />
-        </service>
+            android:name=".LogcatService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
-        <!-- Shizuku para ejecutar lineas de shell (keyevents, capturas,
-             ultima app, pantalla dividida, apagar pantalla...). -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"

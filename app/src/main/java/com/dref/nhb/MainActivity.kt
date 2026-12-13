@@ -2,8 +2,8 @@ package com.dref.nhb
 
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -31,10 +31,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Prefs.init(this)
         AppCtx.ctx = applicationContext
-        KeyRouter.handler = KeyGestureHandler
 
         Shizuku.addRequestPermissionResultListener { _, grant ->
             shizukuGranted = grant == PackageManager.PERMISSION_GRANTED
+            if (grant == PackageManager.PERMISSION_GRANTED) iniciarEscucha()
         }
 
         setContent {
@@ -42,9 +42,9 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize(), color = Color(0xFF101418)) {
                     PantallaPrincipal(
                         onPedirShizuku = { pedirShizuku() },
-                        onAbrirAccesibilidad = {
-                            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                        }
+                        onToggleEscucha = { activa -> if (activa) iniciarEscucha() else pararEscucha() },
+                        onTorchOn = { TorchController.encender(applicationContext) },
+                        onTorchOff = { TorchController.apagar(applicationContext) }
                     )
                 }
             }
@@ -53,9 +53,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        accesibilidadActiva = estaAccesibilidadActiva()
         shizukuDisponible = Shell.disponible()
         shizukuGranted = permisoShizukuConcedido()
+        escuchando = KeyLogReader.activo()
+    }
+
+    private fun iniciarEscucha() {
+        if (!permisoShizukuConcedido()) return
+        val i = Intent(this, LogcatService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
+        escuchando = true
+    }
+
+    private fun pararEscucha() {
+        stopService(Intent(this, LogcatService::class.java))
+        KeyLogReader.detener()
+        escuchando = false
     }
 
     private fun pedirShizuku() {
@@ -64,11 +77,11 @@ class MainActivity : ComponentActivity() {
             if (Shizuku.isPreV11()) return
             if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
                 shizukuGranted = true
+                iniciarEscucha()
                 return
             }
             Shizuku.requestPermission(permCode)
         } catch (t: Throwable) {
-            // Shizuku no instalado / no corriendo
         }
     }
 
@@ -77,19 +90,10 @@ class MainActivity : ComponentActivity() {
     } catch (t: Throwable) {
         false
     }
-
-    private fun estaAccesibilidadActiva(): Boolean {
-        val esperado = "$packageName/${KeysAccessibilityService::class.java.name}"
-        val activos = Settings.Secure.getString(
-            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        return activos.split(':').any { it.equals(esperado, true) } ||
-                KeysAccessibilityService.instance != null
-    }
 }
 
 // ---- estado compartido (fuera de Compose para refrescar en onResume) ----
-private var accesibilidadActiva by mutableStateOf(false)
+private var escuchando by mutableStateOf(false)
 private var shizukuDisponible by mutableStateOf(false)
 private var shizukuGranted by mutableStateOf(false)
 
@@ -97,9 +101,11 @@ private var shizukuGranted by mutableStateOf(false)
 @Composable
 fun PantallaPrincipal(
     onPedirShizuku: () -> Unit,
-    onAbrirAccesibilidad: () -> Unit
+    onToggleEscucha: (Boolean) -> Unit,
+    onTorchOn: () -> Unit,
+    onTorchOff: () -> Unit
 ) {
-    var expandido by remember { mutableStateOf<String?>(null) }
+    var expandido by remember { mutableStateOf<Key?>(null) }
     var editando by remember { mutableStateOf<Pair<ButtonDef, Gesture>?>(null) }
     var conPayload by remember { mutableStateOf<Pair<ButtonDef, Gesture>?>(null) }
 
@@ -114,22 +120,19 @@ fun PantallaPrincipal(
             )
         }
     ) { pad ->
-        Column(
-            Modifier.padding(pad).fillMaxSize().padding(12.dp)
-        ) {
-            EstadoCard(accesibilidadActiva, shizukuGranted, onAbrirAccesibilidad, onPedirShizuku)
+        Column(Modifier.padding(pad).fillMaxSize().padding(12.dp)) {
+            EstadoCard(escuchando, shizukuGranted, onPedirShizuku, onToggleEscucha, onTorchOn, onTorchOff)
             Spacer(Modifier.height(10.dp))
             Text(
-                "Botones",
-                color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp,
-                modifier = Modifier.padding(vertical = 4.dp)
+                "Botones", color = Color.White, fontWeight = FontWeight.Bold,
+                fontSize = 18.sp, modifier = Modifier.padding(vertical = 4.dp)
             )
             LazyColumn(Modifier.fillMaxSize()) {
                 items(Buttons.ALL) { btn ->
                     BotonCard(
                         btn = btn,
-                        abierto = expandido == btn.id,
-                        onToggle = { expandido = if (expandido == btn.id) null else btn.id },
+                        abierto = expandido == btn.key,
+                        onToggle = { expandido = if (expandido == btn.key) null else btn.key },
                         onElegir = { g -> editando = btn to g }
                     )
                 }
@@ -140,12 +143,12 @@ fun PantallaPrincipal(
     editando?.let { (btn, g) ->
         SelectorAccion(
             titulo = "${btn.label} · ${g.label}",
-            actual = Prefs.getAction(btn.id, g),
+            actual = Prefs.getAction(btn.key, g),
             onCerrar = { editando = null },
             onElegir = { a ->
-                Prefs.setAction(btn.id, g, a)
+                Prefs.setAction(btn.key, g, a)
                 editando = null
-                if (a.necesitaPayload()) conPayload = btn to g
+                if (a.needsPayload) conPayload = btn to g
             }
         )
     }
@@ -153,9 +156,9 @@ fun PantallaPrincipal(
     conPayload?.let { (btn, g) ->
         DialogoPayload(
             titulo = "${btn.label} · ${g.label}",
-            inicial = Prefs.getPayload(btn.id, g),
+            inicial = Prefs.getPayload(btn.key, g),
             onGuardar = { v ->
-                Prefs.setPayload(btn.id, g, v)
+                Prefs.setPayload(btn.key, g, v)
                 conPayload = null
             },
             onCerrar = { conPayload = null }
@@ -163,26 +166,41 @@ fun PantallaPrincipal(
     }
 }
 
-/** ¿Esta accion necesita un dato extra (paquete, URL, comando)? */
-fun Action.necesitaPayload(): Boolean = when (this) {
-    Action.LAUNCH_APP, Action.OPEN_URL, Action.SHELL_COMMAND, Action.BROADCAST_ACTION -> true
-    else -> false
-}
-
 @Composable
-fun EstadoCard(acc: Boolean, shizuku: Boolean, onAcc: () -> Unit, onShizuku: () -> Unit) {
+fun EstadoCard(
+    escuchando: Boolean,
+    shizuku: Boolean,
+    onShizuku: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+    onTorchOn: () -> Unit,
+    onTorchOff: () -> Unit
+) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp)) {
-            Fila("Servicio de accesibilidad", acc,
-                if (acc) null else "Activar", onAcc)
+            Fila("Escuchando botones", escuchando, null, {})
             Spacer(Modifier.height(8.dp))
-            Fila("Shizuku (acciones avanzadas)", shizuku,
-                if (shizuku) null else "Pedir permiso", onShizuku)
-            if (!acc) {
+            Fila("Shizuku", shizuku, if (shizuku) null else "Pedir permiso", onShizuku)
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = { onToggle(!escuchando) },
+                enabled = shizuku,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (escuchando) "Detener escucha" else "Iniciar escucha")
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("Probar linterna", color = Color(0xFF9FB3C8), fontSize = 12.sp)
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = onTorchOn, modifier = Modifier.weight(1f)) { Text("Encender") }
+                Spacer(Modifier.width(6.dp))
+                OutlinedButton(onClick = onTorchOff, modifier = Modifier.weight(1f)) { Text("Apagar") }
+            }
+            if (!shizuku) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Sin la accesibilidad activada, NHB no puede recibir las pulsaciones " +
-                            "de los botones en Android 10.",
+                    "NHB necesita Shizuku (ya lo tienes) para leer los logs del sistema " +
+                            "donde aparecen las pulsaciones, igual que hace Button Mapper.",
                     color = Color(0xFFFFB74D), fontSize = 12.sp
                 )
             }
@@ -199,11 +217,8 @@ fun Fila(titulo: String, ok: Boolean, boton: String?, onClick: () -> Unit) {
         )
         Spacer(Modifier.width(10.dp))
         Text(titulo, color = Color.White, modifier = Modifier.weight(1f))
-        if (boton != null) {
-            TextButton(onClick = onClick) { Text(boton) }
-        } else {
-            Text("OK", color = Color(0xFF4CAF50), fontSize = 12.sp)
-        }
+        if (boton != null) TextButton(onClick = onClick) { Text(boton) }
+        else Text(if (ok) "OK" else "—", color = Color(0xFF4CAF50), fontSize = 12.sp)
     }
 }
 
@@ -220,28 +235,20 @@ fun BotonCard(
                 Modifier.fillMaxWidth().clickable { onToggle() },
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    btn.label + if (btn.requiresShizuku) "  (Shizuku)" else "",
-                    color = Color.White, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
+                Text(btn.label, color = Color.White, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f))
                 Text(if (abierto) "▲" else "▼", color = Color.Gray)
             }
             if (abierto) {
                 Spacer(Modifier.height(8.dp))
                 Gesture.entries.forEach { g ->
-                    val a = Prefs.getAction(btn.id, g)
+                    val a = Prefs.getAction(btn.key, g)
                     Row(
-                        Modifier.fillMaxWidth()
-                            .clickable { onElegir(g) }
-                            .padding(vertical = 8.dp),
+                        Modifier.fillMaxWidth().clickable { onElegir(g) }.padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(g.label, color = Color(0xFF9FB3C8), modifier = Modifier.weight(1f))
-                        Text(
-                            a.label,
-                            color = if (a == Action.NONE) Color.Gray else Color(0xFF64B5F6)
-                        )
+                        Text(a.label, color = if (a == Action.NONE) Color.Gray else Color(0xFF64B5F6))
                     }
                     Divider(color = Color(0xFF22303C))
                 }
@@ -268,18 +275,14 @@ fun SelectorAccion(
                     if (grupoActual != a.group) {
                         grupoActual = a.group
                         Text(
-                            nombreGrupo(a.group),
-                            color = Color(0xFF64B5F6), fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
+                            nombreGrupo(a.group), color = Color(0xFF64B5F6),
+                            fontWeight = FontWeight.Bold, fontSize = 13.sp,
                             modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)
                         )
                     }
-                    Row(
-                        Modifier.fillMaxWidth().clickable { onElegir(a) }.padding(vertical = 9.dp)
-                    ) {
+                    Row(Modifier.fillMaxWidth().clickable { onElegir(a) }.padding(vertical = 9.dp)) {
                         Text(a.label, modifier = Modifier.weight(1f))
                         if (a == actual) Text("●", color = Color(0xFF4CAF50))
-                        if (a.needsShell) Text("shell", color = Color.Gray, fontSize = 11.sp)
                     }
                 }
             }
@@ -292,7 +295,6 @@ fun nombreGrupo(g: ActionGroup): String = when (g) {
     ActionGroup.MEDIA -> "Multimedia"
     ActionGroup.SYSTEM -> "Sistema"
     ActionGroup.APPS -> "Abrir"
-    ActionGroup.SHIZUKU -> "Shizuku"
     ActionGroup.ADVANCED -> "Avanzado"
 }
 
@@ -309,10 +311,7 @@ fun DialogoPayload(
         title = { Text(titulo) },
         text = {
             Column {
-                Text(
-                    "Paquete de app (com.ejemplo.app), URL o comando shell.",
-                    fontSize = 12.sp, color = Color.Gray
-                )
+                Text("Paquete de app, URL o comando shell.", fontSize = 12.sp, color = Color.Gray)
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = texto, onValueChange = { texto = it })
             }
