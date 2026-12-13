@@ -41,6 +41,8 @@ object KeyGestures {
     private val ultimoTap = HashMap<Key, Long>()
     private val ultimoAcc = HashMap<Key, Long>()
     private val ultimoLog = HashMap<Key, Long>()
+    private val ultimoHw = HashMap<Key, Long>()
+    private val abajoHw = HashMap<Key, Long>()
 
     /** Atajos: llama a la accion del GESTO 1 TOQUE (para pruebas). */
     fun directo(ctx: Context, key: Key) {
@@ -64,6 +66,25 @@ object KeyGestures {
         if (e.action != KeyEvent.ACTION_UP) return false
         resolver(ctx, key, ahora)
         return false // nunca consumir: solo observar
+    }
+
+    /**
+     * FUENTE PRINCIPAL PARA BIXBY: eventos leidos del hardware por Shizuku.
+     * Aqui no se deduplica contra la accesibilidad salvo para las teclas que
+     * SI llegan por las dos vias (volumen): asi Bixby, que solo existe aqui,
+     * nunca se pierde.
+     */
+    fun onHardware(ctx: Context, key: Key, pulsado: Boolean) {
+        val ahora = SystemClock.elapsedRealtime()
+        if (ahora - (ultimoAcc[key] ?: 0L) < DEDUP_MS) return
+        ultimoHw[key] = ahora
+        abajoHw[key] = if (pulsado) ahora else abajoHw[key]
+        registrarTecla("${key.label} (HARDWARE/${key.name}) — ${if (pulsado) "DOWN" else "UP"}")
+        if (pulsado) {
+            abajoEn[key] = ahora
+            return
+        }
+        resolver(ctx, key, ahora)
     }
 
     /** Fuente secundaria: lector de logcat. */

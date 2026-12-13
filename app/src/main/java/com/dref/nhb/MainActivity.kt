@@ -255,6 +255,9 @@ fun Pantalla(
                             Sep()
                             Estado("Motor de acciones (accesibilidad)",
                                 ActionExecutor.servicio != null, null, {}, obligatorio = false)
+                            Sep()
+                            Estado("Captura del hardware · Bixby (Shizuku)",
+                                RawKeyReader.estaActivo(), null, {}, obligatorio = false)
                             Spacer(Modifier.height(8.dp))
                             Row {
                                 OutlinedButton(onClick = onRefrescar, modifier = Modifier.weight(1f)) {

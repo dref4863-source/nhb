@@ -40,6 +40,29 @@ enum class Key(
         fun byKeyCode(c: Int): Key? = entries.firstOrNull { it.keyCode == c }
 
         /**
+         * Por codigo LINUX crudo del kernel (el que se ve en /dev/input con
+         * `getevent -t`, en hexadecimal). Es imprescindible para Bixby: en este
+         * Note 9 el boton emite el codigo 0x2bf (703), que NO esta mapeado en
+         * ningun .kl, asi que Android lo descarta y nunca llega como tecla de
+         * accesibilidad. Hay que leerlo del hardware.
+         *
+         *  115 KEY_VOLUMEUP   114 KEY_VOLUMEDOWN   116 KEY_POWER
+         *  172 KEY_HOMEPAGE   158 KEY_BACK         580 KEY_APPSELECT (recientes)
+         *  766 KEY_CAMERA     703 (0x2bf) = BIXBY del Note 9
+         */
+        fun byLinuxCode(c: Int): Key? = when (c) {
+            115 -> VOL_UP
+            114 -> VOL_DOWN
+            172 -> HOME
+            158 -> BACK
+            580 -> RECENTS
+            116 -> POWER
+            766 -> CAMERA
+            703 -> BIXBY
+            else -> null
+        }
+
+        /**
          * Por nombre de tecla de Android: "KEYCODE_VOLUME_UP".
          * Es la via mas fiable, porque el evento de accesibilidad nos da el
          * nombre del codigo y asi no dependemos de ninguna tabla nuestra.

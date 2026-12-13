@@ -32,6 +32,13 @@ class KeysAccessibilityService : AccessibilityService() {
         instance = this
         ActionExecutor.servicio = this
         aplicarFlagsDeTeclado()
+        // Captura del hardware (imprescindible para Bixby): lee /dev/input
+        // a traves de Shizuku. Si Shizuku no esta, no pasa nada: el resto de
+        // botones siguen funcionando por accesibilidad.
+        try {
+            RawKeyReader.iniciar(applicationContext)
+        } catch (t: Throwable) {
+        }
     }
 
     /** Fuerza el filtrado de teclas aunque el XML no se haya aplicado. */
@@ -56,6 +63,10 @@ class KeysAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         instance = null
         if (ActionExecutor.servicio === this) ActionExecutor.servicio = null
+        try {
+            RawKeyReader.detener()
+        } catch (t: Throwable) {
+        }
         super.onDestroy()
     }
 
